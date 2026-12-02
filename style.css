@@ -10,7 +10,8 @@ input[type=text], #task { flex: 1; min-width: 0; padding: .65rem; border: 1px so
 button { padding: .5rem .85rem; border: 0; border-radius: .5rem; background: #23523f; color: white; }
 button:disabled { opacity: .55; }
 ul { padding: 0; }
-li { --action-width: 11rem; position: relative; overflow: hidden; border-radius: .5rem; margin-bottom: .5rem; }
+li { list-style: none; margin-bottom: .5rem; }
+.task-surface { --action-width: 11rem; position: relative; overflow: hidden; border-radius: .5rem; }
 .task-content {
   position: relative;
   z-index: 1;
@@ -19,14 +20,14 @@ li { --action-width: 11rem; position: relative; overflow: hidden; border-radius:
   touch-action: pan-y pinch-zoom;
   transition: transform 160ms ease;
 }
-.actions-open .task-content { transform: translateX(calc(-1 * var(--action-width))); }
+.actions-open > .task-surface > .task-content { transform: translateX(calc(-1 * var(--action-width))); }
 .task-options { flex: 0 0 44px; padding: 0; color: #23523f; background: transparent; font-size: 1.5rem; }
 .task-actions { position: absolute; inset: 0 0 0 auto; width: var(--action-width); display: flex; }
 .task-actions button { flex: 1; padding-inline: .5rem; border-radius: 0; }
 .task-delete { background: #ad2828; }
 @media (prefers-reduced-motion: reduce) { .task-content { transition: none; } }
 .task-content span { flex: 1; overflow-wrap: anywhere; min-width: 0; padding-left: .5rem; }
-li[data-done="1"] .task-content span { text-decoration: line-through; }
+li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
 [hidden] { display: none !important; }
 .task-search { position: relative; margin-top: 1.25rem; }
 #clear-search {
@@ -40,3 +41,9 @@ li[data-done="1"] .task-content span { text-decoration: line-through; }
 }
 #search::-webkit-search-cancel-button { display: none; }
 #search { flex: 1; min-width: 0; padding: .55rem 2.75rem .55rem .7rem; border: 1px solid #718a7a; border-radius: .5rem; }
+
+.task-branch { margin: .4rem 0 .65rem .65rem; padding-left: .5rem; border-left: 1px solid #aebfb2; }
+.task-branch ul { margin: 0; }
+.subtask-form { margin-top: .4rem; }
+.task-fold { flex: 0 0 44px; padding: 0; background: transparent; color: #23523f; font-size: 1.5rem; }
+.task-fold[aria-expanded="true"] { transform: rotate(90deg); }

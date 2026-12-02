@@ -8,14 +8,24 @@ const clearSearch = document.querySelector("#clear-search");
 const searchEmpty = document.querySelector("#search-empty");
 let closeOpenRow;
 let db;
+let saving = false;
+const expanded = new Set();
 
 function filterTasks() {
   const query = search.value.trim().toLocaleLowerCase();
-  let hasMatch = false;
-  for (const row of list.children) {
-    row.hidden = !row.querySelector("span").textContent.toLocaleLowerCase().includes(query);
-    hasMatch ||= !row.hidden;
+  function matches(row) {
+    const branch = row.querySelector(":scope > .task-branch");
+    const children = branch?.firstElementChild;
+    const descendantMatches = children ? [...children.children].map(matches).some(Boolean) : false;
+    const titleMatches = row.querySelector(".task-title").textContent.toLocaleLowerCase().includes(query);
+    if (children) {
+      branch.hidden = !expanded.has(Number(row.dataset.id)) && !(query && descendantMatches);
+      row.querySelector(".task-fold").setAttribute("aria-expanded", String(!branch.hidden));
+    }
+    row.hidden = !titleMatches && !descendantMatches;
+    return !row.hidden;
   }
+  const hasMatch = [...list.children].map(matches).some(Boolean);
   clearSearch.hidden = search.value === "";
   searchEmpty.hidden = !db || !query || hasMatch;
 }
@@ -26,15 +36,6 @@ clearSearch.onclick = () => {
   search.focus();
 };
 search.oninput = filterTasks;
-
-function sortTasks() {
-  const rows = [...list.children];
-  rows.sort((a, b) => Number(a.dataset.done) - Number(b.dataset.done) ||
-    Number(a.dataset.id) - Number(b.dataset.id));
-  const focused = document.activeElement;
-  list.append(...rows);
-  if (list.contains(focused)) focused.focus();
-}
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -78,7 +79,7 @@ function enableSwipe(row, content, options, actions, complete) {
     reveal(open);
     if (open) complete.focus();
   };
-  row.addEventListener("keydown", event => {
+  actions.parentElement.addEventListener("keydown", event => {
     if (event.key === "Escape" && !actions.hidden) {
       close();
       options.focus();
@@ -111,97 +112,160 @@ function enableSwipe(row, content, options, actions, complete) {
   return close;
 }
 
+function updateTree(store, id, action, title) {
+  const request = store.getAll();
+  request.onsuccess = () => {
+    const tasks = request.result;
+    const byId = new Map(tasks.map(task => [task.id, task]));
+    const task = byId.get(id);
+    if (!task) return;
+    const childrenOf = parent => tasks.filter(child => child.parentId === parent.id);
+    const setDone = (item, done) => {
+      if (item.done === done) return;
+      item.done = done;
+      store.put(item);
+    };
+    function changeBranch(item, done) {
+      for (const child of childrenOf(item)) changeBranch(child, done);
+      if (action === "delete") store.delete(item.id);
+      else setDone(item, done);
+    }
+
+    if (action === "add") {
+      store.add({ title, parentId: id, done: false });
+      setDone(task, false);
+    } else {
+      changeBranch(task, !task.done);
+    }
+
+    let child = task;
+    for (let parent = byId.get(child.parentId); parent; parent = byId.get(child.parentId)) {
+      const remaining = childrenOf(parent).filter(item => action !== "delete" || child !== task || item.id !== id);
+      if (remaining.length) setDone(parent, remaining.every(item => item.done));
+      child = parent;
+    }
+  };
+  return request;
+}
+
 async function render() {
   const tasks = await runTransaction("readonly", store => store.getAll());
   closeOpenRow?.();
-  list.replaceChildren(...tasks.map(task => {
+  const byParent = new Map();
+  for (const task of tasks) {
+    const parent = task.parentId ?? null;
+    if (!byParent.has(parent)) byParent.set(parent, []);
+    byParent.get(parent).push(task);
+  }
+  for (const siblings of byParent.values()) {
+    siblings.sort((a, b) => Number(a.done) - Number(b.done) || a.id - b.id);
+  }
+
+  function renderTask(task, depth) {
     const row = document.createElement("li");
+    const surface = document.createElement("div");
+    const content = document.createElement("div");
+    const actions = document.createElement("div");
+    const title = document.createElement("span");
+    const options = document.createElement("button");
+    const complete = document.createElement("button");
+    const remove = document.createElement("button");
     row.dataset.id = task.id;
     row.dataset.done = Number(task.done);
-    const actions = document.createElement("div");
-    const complete = document.createElement("button");
-    const title = document.createElement("span");
-    const remove = document.createElement("button");
-    const content = document.createElement("div");
-    const options = document.createElement("button");
+    surface.className = "task-surface";
     content.className = "task-content";
+    actions.className = "task-actions";
+    actions.hidden = true;
+    title.className = "task-title";
+    title.textContent = task.title;
     options.className = "task-options";
     options.textContent = "⋯";
     options.setAttribute("aria-label", "Actions for " + task.title);
     options.setAttribute("aria-expanded", "false");
-    actions.className = "task-actions";
-    actions.hidden = true;
     complete.textContent = task.done ? "Reopen" : "Complete";
-    const close = enableSwipe(row, content, options, actions, complete);
-
-    function setBusy(busy) {
-      options.disabled = busy;
-      complete.disabled = busy;
-      remove.disabled = busy;
-    }
-
-    complete.onclick = async () => {
-      const hadFocus = row.contains(document.activeElement);
-      const done = !task.done;
-      setBusy(true);
-      const saved = await save(store => store.put({ ...task, done }));
-      setBusy(false);
-      if (saved) {
-        task.done = done;
-        row.dataset.done = Number(done);
-        complete.textContent = done ? "Reopen" : "Complete";
-        close();
-        sortTasks();
-      }
-      if (hadFocus) (saved || actions.hidden ? options : complete).focus();
-    };
-    title.textContent = task.title;
     remove.className = "task-delete";
     remove.textContent = "Delete";
     remove.setAttribute("aria-label", "Delete " + task.title);
-    remove.onclick = async () => {
-      const hadFocus = row.contains(document.activeElement);
-      setBusy(true);
-      if (await save(store => store.delete(task.id))) {
-        close();
-        row.remove();
-        if (hadFocus) field.focus();
-        filterTasks();
-      } else {
-        setBusy(false);
-        if (hadFocus) remove.focus();
-      }
+    const children = byParent.get(task.id) ?? [];
+    complete.onclick = () => save(store => updateTree(store, task.id, "toggle"), task.id);
+    remove.onclick = () => {
+      if (children.length && !confirm("Delete this task and all its subtasks?")) return;
+      save(store => updateTree(store, task.id, "delete"), task.parentId);
     };
     content.append(title, options);
     actions.append(complete, remove);
-    row.append(content, actions);
+    surface.append(content, actions);
+    enableSwipe(row, content, options, actions, complete);
+    row.append(surface);
+
+    if (depth < 2) {
+      const fold = document.createElement("button");
+      const branch = document.createElement("div");
+      const nested = document.createElement("ul");
+      const editor = document.createElement("form");
+      const input = document.createElement("input");
+      const submit = document.createElement("button");
+      fold.className = "task-fold";
+      fold.textContent = "›";
+      fold.setAttribute("aria-label", "Subtasks for " + task.title);
+      branch.className = "task-branch";
+      branch.id = "branch-" + task.id;
+      fold.setAttribute("aria-controls", branch.id);
+      fold.onclick = () => {
+        if (branch.hidden) expanded.add(task.id);
+        else expanded.delete(task.id);
+        filterTasks();
+      };
+      content.prepend(fold);
+      nested.setAttribute("aria-label", "Subtasks for " + task.title);
+      nested.append(...children.map(child => renderTask(child, depth + 1)));
+      editor.className = "subtask-form row";
+      input.type = "text";
+      input.placeholder = "New subtask";
+      input.setAttribute("aria-label", "New subtask for " + task.title);
+      input.required = true;
+      input.maxLength = 200;
+      submit.textContent = "Add";
+      editor.onsubmit = event => {
+        event.preventDefault();
+        const value = input.value.trim();
+        if (value) save(store => updateTree(store, task.id, "add", value), task.id, ".subtask-form input");
+      };
+      editor.append(input, submit);
+      branch.append(nested, editor);
+      row.append(branch);
+    }
     return row;
-  }));
-  sortTasks();
+  }
+
+  list.replaceChildren(...(byParent.get(null) ?? []).map(task => renderTask(task, 0)));
   filterTasks();
 }
 
-async function save(operation) {
+async function save(operation, focusId, selector = ".task-options") {
+  if (saving) return;
+  saving = true;
   try {
     await runTransaction("readwrite", operation);
     status.textContent = "";
-    return true;
+    await render();
+    if (focusId != null) {
+      list.querySelector(`li[data-id="${focusId}"] ${selector}`)?.focus();
+    }
   } catch {
-    status.textContent = "Could not save your change. Try again.";
-    return false;
+    status.textContent = "Could not update the task list. Try again.";
+  } finally {
+    saving = false;
   }
 }
 
 form.onsubmit = async event => {
   event.preventDefault();
   const title = field.value.trim();
-  if (!title || add.disabled) return;
-  add.disabled = true;
-  if (await save(store => store.add({ title, done: false }))) {
-    field.value = "";
-    await render().catch(() => { status.textContent = "Task saved. Reload to see it."; });
-  }
-  add.disabled = false;
+  if (!title || add.disabled || saving) return;
+  const previous = field.value;
+  await save(store => store.add({ title, done: false }));
+  if (!status.textContent && field.value === previous) field.value = "";
 };
 
 async function start() {
