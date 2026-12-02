@@ -6,7 +6,7 @@ const status = document.querySelector("#status");
 const search = document.querySelector("#search");
 const clearSearch = document.querySelector("#clear-search");
 const searchEmpty = document.querySelector("#search-empty");
-const binIcon = document.querySelector("#bin-icon");
+let closeOpenRow;
 let db;
 
 function filterTasks() {
@@ -56,8 +56,62 @@ function runTransaction(mode, operation) {
   });
 }
 
+function enableSwipe(row, content, options, remove) {
+  let start;
+  let suppressClick = false;
+
+  function reveal(open) {
+    if (open && closeOpenRow !== close) closeOpenRow?.();
+    row.classList.toggle("actions-open", open);
+    options.setAttribute("aria-expanded", String(open));
+    remove.hidden = !open;
+    if (open) closeOpenRow = close;
+    else if (closeOpenRow === close) closeOpenRow = undefined;
+  }
+
+  function close() {
+    reveal(false);
+  }
+
+  options.onclick = () => {
+    const open = remove.hidden;
+    reveal(open);
+    if (open) remove.focus();
+  };
+  row.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !remove.hidden) {
+      close();
+      options.focus();
+    }
+  });
+  content.addEventListener("pointerdown", event => {
+    suppressClick = false;
+    if (event.isPrimary && event.pointerType !== "mouse") {
+      start = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    }
+  });
+  content.addEventListener("pointercancel", () => { start = undefined; });
+  content.addEventListener("pointerup", event => {
+    if (start?.id !== event.pointerId) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    start = undefined;
+    if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    suppressClick = true;
+    reveal(dx < 0);
+  });
+  content.addEventListener("click", event => {
+    if (!suppressClick || !event.detail) return;
+    suppressClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+  return close;
+}
+
 async function render() {
   const tasks = await runTransaction("readonly", store => store.getAll());
+  closeOpenRow?.();
   list.replaceChildren(...tasks.map(task => {
     const row = document.createElement("li");
     row.dataset.id = task.id;
@@ -66,6 +120,15 @@ async function render() {
     const checkbox = document.createElement("input");
     const title = document.createElement("span");
     const remove = document.createElement("button");
+    const content = document.createElement("div");
+    const options = document.createElement("button");
+    content.className = "task-content";
+    options.className = "task-options";
+    options.textContent = "⋯";
+    options.setAttribute("aria-label", "Actions for " + task.title);
+    options.setAttribute("aria-expanded", "false");
+    remove.hidden = true;
+    const close = enableSwipe(row, content, options, remove);
     checkbox.type = "checkbox";
     checkbox.checked = task.done;
     checkbox.onchange = async () => {
@@ -84,14 +147,17 @@ async function render() {
       }
     };
     title.textContent = task.title;
-    remove.className = "icon-button";
-    remove.append(binIcon.content.cloneNode(true));
+    remove.className = "task-delete";
+    remove.textContent = "Delete";
     remove.setAttribute("aria-label", "Delete " + task.title);
     remove.onclick = async () => {
       checkbox.disabled = true;
       remove.disabled = true;
       if (await save(store => store.delete(task.id))) {
+        const hadFocus = row.contains(document.activeElement);
+        close();
         row.remove();
+        if (hadFocus) field.focus();
         filterTasks();
       } else {
         checkbox.disabled = false;
@@ -99,7 +165,8 @@ async function render() {
       }
     };
     label.append(checkbox, title);
-    row.append(label, remove);
+    content.append(label, options);
+    row.append(content, remove);
     return row;
   }));
   sortTasks();
