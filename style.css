@@ -13,19 +13,19 @@ ul { padding: 0; }
 li { background: white; border-radius: .5rem; padding: .25rem .5rem; margin-bottom: .5rem; }
 li label { display: flex; align-items: center; gap: .5rem; flex: 1; overflow-wrap: anywhere; min-width: 0; }
 li label:has(:checked) span { text-decoration: line-through; }
-main { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
 [hidden] { display: none !important; }
-.search-dock {
-  position: fixed;
-  inset: auto 0 0;
-  display: flex;
-  justify-content: flex-end;
-  gap: .5rem;
-  padding: .65rem max(1rem, calc((100% - 36rem) / 2)) calc(.65rem + env(safe-area-inset-bottom));
-  background: #eaf0e8;
-  border-top: 1px solid #cad7cc;
+.task-search { position: relative; margin-top: 1.25rem; }
+#clear-search {
+  position: absolute;
+  right: 0;
+  width: 44px;
+  padding: 0;
+  background: transparent;
+  color: #23523f;
+  font-size: 1.5rem;
 }
-#search { flex: 1; min-width: 0; padding: .55rem .7rem; border: 1px solid #718a7a; border-radius: .5rem; }
+#search::-webkit-search-cancel-button { display: none; }
+#search { flex: 1; min-width: 0; padding: .55rem 2.75rem .55rem .7rem; border: 1px solid #718a7a; border-radius: .5rem; }
 .icon-button { display: grid; place-items: center; flex: 0 0 44px; padding: 0; }
 .icon-button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 li .icon-button { color: #23523f; background: transparent; }

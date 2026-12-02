@@ -4,35 +4,28 @@ const add = form.querySelector("button");
 const list = document.querySelector("ul");
 const status = document.querySelector("#status");
 const search = document.querySelector("#search");
-const searchToggle = document.querySelector("#search-toggle");
+const clearSearch = document.querySelector("#clear-search");
+const searchEmpty = document.querySelector("#search-empty");
 const binIcon = document.querySelector("#bin-icon");
 let db;
 
 function filterTasks() {
   const query = search.value.trim().toLocaleLowerCase();
+  let hasMatch = false;
   for (const row of list.children) {
     row.hidden = !row.querySelector("span").textContent.toLocaleLowerCase().includes(query);
+    hasMatch ||= !row.hidden;
   }
+  clearSearch.hidden = search.value === "";
+  searchEmpty.hidden = !db || !query || hasMatch;
 }
 
-function toggleSearch(open) {
-  search.hidden = !open;
-  searchToggle.setAttribute("aria-expanded", String(open));
-  searchToggle.setAttribute("aria-label", open ? "Close task search" : "Search tasks");
-  if (open) {
-    search.focus();
-  } else {
-    search.value = "";
-    filterTasks();
-    searchToggle.focus();
-  }
-}
-
-searchToggle.onclick = () => toggleSearch(search.hidden);
-search.oninput = filterTasks;
-search.onkeydown = event => {
-  if (event.key === "Escape") toggleSearch(false);
+clearSearch.onclick = () => {
+  search.value = "";
+  filterTasks();
+  search.focus();
 };
+search.oninput = filterTasks;
 
 function sortTasks() {
   const rows = [...list.children];
@@ -99,6 +92,7 @@ async function render() {
       remove.disabled = true;
       if (await save(store => store.delete(task.id))) {
         row.remove();
+        filterTasks();
       } else {
         checkbox.disabled = false;
         remove.disabled = false;
