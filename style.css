@@ -10,7 +10,7 @@ input[type=text], #task { flex: 1; min-width: 0; padding: .65rem; border: 1px so
 button { padding: .5rem .85rem; border: 0; border-radius: .5rem; background: #23523f; color: white; }
 button:disabled { opacity: .55; }
 ul { padding: 0; }
-li { --action-width: 5.25rem; position: relative; overflow: hidden; border-radius: .5rem; margin-bottom: .5rem; }
+li { --action-width: 11rem; position: relative; overflow: hidden; border-radius: .5rem; margin-bottom: .5rem; }
 .task-content {
   position: relative;
   z-index: 1;
@@ -20,11 +20,13 @@ li { --action-width: 5.25rem; position: relative; overflow: hidden; border-radiu
   transition: transform 160ms ease;
 }
 .actions-open .task-content { transform: translateX(calc(-1 * var(--action-width))); }
-.task-options { width: 44px; padding: 0; color: #23523f; background: transparent; font-size: 1.5rem; }
-.task-delete { position: absolute; inset: 0 0 0 auto; width: var(--action-width); border-radius: 0; background: #ad2828; }
+.task-options { flex: 0 0 44px; padding: 0; color: #23523f; background: transparent; font-size: 1.5rem; }
+.task-actions { position: absolute; inset: 0 0 0 auto; width: var(--action-width); display: flex; }
+.task-actions button { flex: 1; padding-inline: .5rem; border-radius: 0; }
+.task-delete { background: #ad2828; }
 @media (prefers-reduced-motion: reduce) { .task-content { transition: none; } }
-li label { display: flex; align-items: center; gap: .5rem; flex: 1; overflow-wrap: anywhere; min-width: 0; }
-li label:has(:checked) span { text-decoration: line-through; }
+.task-content span { flex: 1; overflow-wrap: anywhere; min-width: 0; padding-left: .5rem; }
+li[data-done="1"] .task-content span { text-decoration: line-through; }
 [hidden] { display: none !important; }
 .task-search { position: relative; margin-top: 1.25rem; }
 #clear-search {

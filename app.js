@@ -56,7 +56,7 @@ function runTransaction(mode, operation) {
   });
 }
 
-function enableSwipe(row, content, options, remove) {
+function enableSwipe(row, content, options, actions, complete) {
   let start;
   let suppressClick = false;
 
@@ -64,7 +64,7 @@ function enableSwipe(row, content, options, remove) {
     if (open && closeOpenRow !== close) closeOpenRow?.();
     row.classList.toggle("actions-open", open);
     options.setAttribute("aria-expanded", String(open));
-    remove.hidden = !open;
+    actions.hidden = !open;
     if (open) closeOpenRow = close;
     else if (closeOpenRow === close) closeOpenRow = undefined;
   }
@@ -74,12 +74,12 @@ function enableSwipe(row, content, options, remove) {
   }
 
   options.onclick = () => {
-    const open = remove.hidden;
+    const open = actions.hidden;
     reveal(open);
-    if (open) remove.focus();
+    if (open) complete.focus();
   };
   row.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !remove.hidden) {
+    if (event.key === "Escape" && !actions.hidden) {
       close();
       options.focus();
     }
@@ -98,7 +98,9 @@ function enableSwipe(row, content, options, remove) {
     start = undefined;
     if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     suppressClick = true;
-    reveal(dx < 0);
+    if (dx < 0) reveal(true);
+    else if (!actions.hidden) close();
+    else if (row.dataset.done === "0") complete.click();
   });
   content.addEventListener("click", event => {
     if (!suppressClick || !event.detail) return;
@@ -116,8 +118,8 @@ async function render() {
     const row = document.createElement("li");
     row.dataset.id = task.id;
     row.dataset.done = Number(task.done);
-    const label = document.createElement("label");
-    const checkbox = document.createElement("input");
+    const actions = document.createElement("div");
+    const complete = document.createElement("button");
     const title = document.createElement("span");
     const remove = document.createElement("button");
     const content = document.createElement("div");
@@ -127,46 +129,52 @@ async function render() {
     options.textContent = "⋯";
     options.setAttribute("aria-label", "Actions for " + task.title);
     options.setAttribute("aria-expanded", "false");
-    remove.hidden = true;
-    const close = enableSwipe(row, content, options, remove);
-    checkbox.type = "checkbox";
-    checkbox.checked = task.done;
-    checkbox.onchange = async () => {
-      const done = checkbox.checked;
-      checkbox.disabled = true;
-      remove.disabled = true;
+    actions.className = "task-actions";
+    actions.hidden = true;
+    complete.textContent = task.done ? "Reopen" : "Complete";
+    const close = enableSwipe(row, content, options, actions, complete);
+
+    function setBusy(busy) {
+      options.disabled = busy;
+      complete.disabled = busy;
+      remove.disabled = busy;
+    }
+
+    complete.onclick = async () => {
+      const hadFocus = row.contains(document.activeElement);
+      const done = !task.done;
+      setBusy(true);
       const saved = await save(store => store.put({ ...task, done }));
-      checkbox.disabled = false;
-      remove.disabled = false;
+      setBusy(false);
       if (saved) {
         task.done = done;
         row.dataset.done = Number(done);
+        complete.textContent = done ? "Reopen" : "Complete";
+        close();
         sortTasks();
-      } else {
-        checkbox.checked = task.done;
       }
+      if (hadFocus) (saved || actions.hidden ? options : complete).focus();
     };
     title.textContent = task.title;
     remove.className = "task-delete";
     remove.textContent = "Delete";
     remove.setAttribute("aria-label", "Delete " + task.title);
     remove.onclick = async () => {
-      checkbox.disabled = true;
-      remove.disabled = true;
+      const hadFocus = row.contains(document.activeElement);
+      setBusy(true);
       if (await save(store => store.delete(task.id))) {
-        const hadFocus = row.contains(document.activeElement);
         close();
         row.remove();
         if (hadFocus) field.focus();
         filterTasks();
       } else {
-        checkbox.disabled = false;
-        remove.disabled = false;
+        setBusy(false);
+        if (hadFocus) remove.focus();
       }
     };
-    label.append(checkbox, title);
-    content.append(label, options);
-    row.append(content, remove);
+    content.append(title, options);
+    actions.append(complete, remove);
+    row.append(content, actions);
     return row;
   }));
   sortTasks();
