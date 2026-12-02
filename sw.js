@@ -1,4 +1,4 @@
-const cacheName = "tree-do-shell-v1";
+const cacheName = "tree-do-shell-v2";
 const shell = ["./", "./index.html", "./style.css", "./app.js", "./manifest.webmanifest",
   "./icon-180.png", "./icon-192.png", "./icon-512.png"];
 
@@ -18,8 +18,8 @@ self.addEventListener("fetch", event => {
   const scope = self.registration.scope;
   if (!url.href.startsWith(scope)) return;
   if (event.request.mode === "navigate") {
-    event.respondWith(fetch(event.request).catch(() =>
-      caches.open(cacheName).then(cache => cache.match("./"))));
+    event.respondWith(caches.open(cacheName).then(async cache =>
+      await cache.match("./") || fetch(event.request)));
   } else if (shell.some(path => new URL(path, scope).href === url.href)) {
     event.respondWith(caches.open(cacheName).then(async cache =>
       await cache.match(event.request) || fetch(event.request)));

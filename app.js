@@ -3,7 +3,45 @@ const field = document.querySelector("#task");
 const add = form.querySelector("button");
 const list = document.querySelector("ul");
 const status = document.querySelector("#status");
+const search = document.querySelector("#search");
+const searchToggle = document.querySelector("#search-toggle");
+const binIcon = document.querySelector("#bin-icon");
 let db;
+
+function filterTasks() {
+  const query = search.value.trim().toLocaleLowerCase();
+  for (const row of list.children) {
+    row.hidden = !row.querySelector("span").textContent.toLocaleLowerCase().includes(query);
+  }
+}
+
+function toggleSearch(open) {
+  search.hidden = !open;
+  searchToggle.setAttribute("aria-expanded", String(open));
+  searchToggle.setAttribute("aria-label", open ? "Close task search" : "Search tasks");
+  if (open) {
+    search.focus();
+  } else {
+    search.value = "";
+    filterTasks();
+    searchToggle.focus();
+  }
+}
+
+searchToggle.onclick = () => toggleSearch(search.hidden);
+search.oninput = filterTasks;
+search.onkeydown = event => {
+  if (event.key === "Escape") toggleSearch(false);
+};
+
+function sortTasks() {
+  const rows = [...list.children];
+  rows.sort((a, b) => Number(a.dataset.done) - Number(b.dataset.done) ||
+    Number(a.dataset.id) - Number(b.dataset.id));
+  const focused = document.activeElement;
+  list.append(...rows);
+  if (list.contains(focused)) focused.focus();
+}
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -29,6 +67,8 @@ async function render() {
   const tasks = await runTransaction("readonly", store => store.getAll());
   list.replaceChildren(...tasks.map(task => {
     const row = document.createElement("li");
+    row.dataset.id = task.id;
+    row.dataset.done = Number(task.done);
     const label = document.createElement("label");
     const checkbox = document.createElement("input");
     const title = document.createElement("span");
@@ -37,19 +77,39 @@ async function render() {
     checkbox.checked = task.done;
     checkbox.onchange = async () => {
       const done = checkbox.checked;
-      if (await save(store => store.put({ ...task, done }))) task.done = done;
-      else checkbox.checked = task.done;
+      checkbox.disabled = true;
+      remove.disabled = true;
+      const saved = await save(store => store.put({ ...task, done }));
+      checkbox.disabled = false;
+      remove.disabled = false;
+      if (saved) {
+        task.done = done;
+        row.dataset.done = Number(done);
+        sortTasks();
+      } else {
+        checkbox.checked = task.done;
+      }
     };
     title.textContent = task.title;
-    remove.textContent = "Delete";
+    remove.className = "icon-button";
+    remove.append(binIcon.content.cloneNode(true));
     remove.setAttribute("aria-label", "Delete " + task.title);
     remove.onclick = async () => {
-      if (await save(store => store.delete(task.id))) row.remove();
+      checkbox.disabled = true;
+      remove.disabled = true;
+      if (await save(store => store.delete(task.id))) {
+        row.remove();
+      } else {
+        checkbox.disabled = false;
+        remove.disabled = false;
+      }
     };
     label.append(checkbox, title);
     row.append(label, remove);
     return row;
   }));
+  sortTasks();
+  filterTasks();
 }
 
 async function save(operation) {
