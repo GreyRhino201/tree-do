@@ -57,7 +57,7 @@ function runTransaction(mode, operation) {
   });
 }
 
-function enableSwipe(row, content, options, actions, complete) {
+function enableSwipe(row, content, options, actions, complete, remove) {
   let start;
   let suppressClick = false;
 
@@ -86,9 +86,11 @@ function enableSwipe(row, content, options, actions, complete) {
       options.focus();
     }
   });
+  const deleteThreshold = () => Math.max(112, content.offsetWidth * 0.6);
+
   function clearDrag() {
     start = undefined;
-    content.classList.remove("dragging");
+    content.classList.remove("dragging", "delete-armed");
     content.style.removeProperty("--drag-offset");
   }
 
@@ -108,8 +110,9 @@ function enableSwipe(row, content, options, actions, complete) {
       start.dragging = true;
       content.classList.add("dragging");
     }
-    const width = actions.getBoundingClientRect().width;
-    const offset = Math.max(-width, Math.min(24, dx - start.offset));
+    const armed = start.offset - dx >= deleteThreshold();
+    content.classList.toggle("delete-armed", armed);
+    const offset = Math.max(-content.offsetWidth, Math.min(24, dx - start.offset));
     content.style.setProperty("--drag-offset", offset + "px");
   });
 
@@ -119,13 +122,17 @@ function enableSwipe(row, content, options, actions, complete) {
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     const wasDragging = start.dragging;
+    const shouldDelete = dx < 0 && start.offset - dx >= deleteThreshold();
     clearDrag();
     if (Math.abs(dx) < 32 || Math.abs(dx) < Math.abs(dy) * 1.5) {
       suppressClick = wasDragging;
       return;
     }
     suppressClick = true;
-    if (dx < 0) reveal(true);
+    if (shouldDelete) {
+      reveal(true);
+      remove.click();
+    } else if (dx < 0) reveal(true);
     else if (!actions.inert) close();
     else if (row.dataset.done === "0") complete.click();
   });
@@ -222,7 +229,7 @@ async function render() {
     content.append(title, options);
     actions.append(complete, remove);
     surface.append(content, actions);
-    enableSwipe(row, content, options, actions, complete);
+    enableSwipe(row, content, options, actions, complete, remove);
     row.append(surface);
 
     if (depth < 2) {

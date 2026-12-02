@@ -58,3 +58,9 @@ li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
 .subtask-form { margin-top: .4rem; }
 .task-fold { flex: 0 0 44px; padding: 0; background: transparent; color: #23523f; font-size: 1.5rem; }
 .task-fold[aria-expanded="true"] { transform: rotate(90deg); }
+
+.task-content.dragging ~ .task-actions { width: 100%; justify-content: flex-end; background: #23523f; }
+.task-content.dragging ~ .task-actions button { flex: 0 0 calc(var(--action-width) / 2); }
+.task-content.delete-armed ~ .task-actions { justify-content: flex-end; background: #ad2828; }
+.task-content.delete-armed ~ .task-actions button:not(.task-delete) { visibility: hidden; }
+.task-content.delete-armed ~ .task-actions .task-delete { flex: 0 0 5.5rem; }
