@@ -107,3 +107,4 @@ main { padding-bottom: 5rem; }
 @media (max-width: 390px) {
   .task-content { gap: .25rem; }
 }
+.app-version { margin-top: 1.5rem; color: #435c50; font-size: .7rem; text-align: center; }
