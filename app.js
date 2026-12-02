@@ -240,8 +240,8 @@ async function render() {
       const input = document.createElement("input");
       const submit = document.createElement("button");
       fold.className = "task-fold";
-      fold.textContent = children.length ? `Subtasks (${children.length})` : "Add subtask";
-      fold.setAttribute("aria-label", fold.textContent + " for " + task.title);
+      fold.type = "button";
+      fold.setAttribute("aria-label", "Subtasks for " + task.title);
       branch.className = "task-branch";
       branch.id = "branch-" + task.id;
       fold.setAttribute("aria-controls", branch.id);
@@ -251,7 +251,7 @@ async function render() {
         filterTasks();
         if (!branch.hidden && !children.length) input.focus();
       };
-      row.append(fold);
+      content.prepend(fold);
       nested.setAttribute("aria-label", "Subtasks for " + task.title);
       nested.append(...children.map(child => renderTask(child, depth + 1)));
       editor.className = "subtask-form row";
