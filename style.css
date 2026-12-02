@@ -20,7 +20,18 @@ li { list-style: none; margin-bottom: .5rem; }
   touch-action: pan-y pinch-zoom;
   transition: transform 160ms ease;
 }
-.actions-open > .task-surface > .task-content { transform: translateX(calc(-1 * var(--action-width))); }
+.actions-open > .task-surface > .task-content {
+  transform: translateX(calc(-1 * var(--action-width)));
+}
+.task-surface > .task-content.dragging {
+  transform: translateX(var(--drag-offset, 0px));
+  transition: none;
+  user-select: none;
+}
+.actions-open > .task-surface > .task-content:not(.dragging) {
+  /* Expose the buttons to hit testing immediately when the swipe ends. */
+  transition: none;
+}
 .task-options { flex: 0 0 44px; padding: 0; color: #23523f; background: transparent; font-size: 1.5rem; }
 .task-actions { position: absolute; inset: 0 0 0 auto; width: var(--action-width); display: flex; }
 .task-actions button { flex: 1; padding-inline: .5rem; border-radius: 0; }

@@ -65,7 +65,8 @@ function enableSwipe(row, content, options, actions, complete) {
     if (open && closeOpenRow !== close) closeOpenRow?.();
     row.classList.toggle("actions-open", open);
     options.setAttribute("aria-expanded", String(open));
-    actions.hidden = !open;
+    actions.inert = !open;
+    actions.setAttribute("aria-hidden", String(!open));
     if (open) closeOpenRow = close;
     else if (closeOpenRow === close) closeOpenRow = undefined;
   }
@@ -75,32 +76,57 @@ function enableSwipe(row, content, options, actions, complete) {
   }
 
   options.onclick = () => {
-    const open = actions.hidden;
+    const open = actions.inert;
     reveal(open);
     if (open) complete.focus();
   };
   actions.parentElement.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !actions.hidden) {
+    if (event.key === "Escape" && !actions.inert) {
       close();
       options.focus();
     }
   });
+  function clearDrag() {
+    start = undefined;
+    content.classList.remove("dragging");
+    content.style.removeProperty("--drag-offset");
+  }
+
   content.addEventListener("pointerdown", event => {
     suppressClick = false;
     if (event.isPrimary && event.pointerType !== "mouse") {
-      start = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      start = { id: event.pointerId, x: event.clientX, y: event.clientY,
+        offset: actions.inert ? 0 : actions.offsetWidth, dragging: false };
     }
   });
-  content.addEventListener("pointercancel", () => { start = undefined; });
+  content.addEventListener("pointermove", event => {
+    if (start?.id !== event.pointerId) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (!start.dragging) {
+      if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      start.dragging = true;
+      content.classList.add("dragging");
+    }
+    const width = actions.getBoundingClientRect().width;
+    const offset = Math.max(-width, Math.min(24, dx - start.offset));
+    content.style.setProperty("--drag-offset", offset + "px");
+  });
+
+  content.addEventListener("pointercancel", clearDrag);
   content.addEventListener("pointerup", event => {
     if (start?.id !== event.pointerId) return;
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
-    start = undefined;
-    if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    const wasDragging = start.dragging;
+    clearDrag();
+    if (Math.abs(dx) < 32 || Math.abs(dx) < Math.abs(dy) * 1.5) {
+      suppressClick = wasDragging;
+      return;
+    }
     suppressClick = true;
     if (dx < 0) reveal(true);
-    else if (!actions.hidden) close();
+    else if (!actions.inert) close();
     else if (row.dataset.done === "0") complete.click();
   });
   content.addEventListener("click", event => {
@@ -175,7 +201,8 @@ async function render() {
     surface.className = "task-surface";
     content.className = "task-content";
     actions.className = "task-actions";
-    actions.hidden = true;
+    actions.inert = true;
+    actions.setAttribute("aria-hidden", "true");
     title.className = "task-title";
     title.textContent = task.title;
     options.className = "task-options";
