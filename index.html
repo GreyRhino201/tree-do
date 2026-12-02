@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#eaf0e8">
+  <title>Tree Do</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-180.png">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Tree Do</h1>
+    <p>Tasks saved on this device.</p>
+    <form>
+      <label for="task">New task</label>
+      <div class="row">
+        <input id="task" required maxlength="200" placeholder="What needs doing?">
+        <button disabled>Add</button>
+      </div>
+    </form>
+    <p id="status" role="status"></p>
+    <ul aria-label="Tasks"></ul>
+  </main>
+</body>
+</html>
