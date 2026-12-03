@@ -115,7 +115,7 @@ function enableSwipe(row, content, options, actions, complete, remove) {
 
   content.addEventListener("pointerdown", event => {
     suppressClick = false;
-    if (event.isPrimary && event.pointerType !== "mouse" && !event.target.closest(".title-editor")) {
+    if (event.isPrimary && event.pointerType !== "mouse") {
       start = { id: event.pointerId, x: event.clientX, y: event.clientY,
         offset: actions.inert ? 0 : actions.offsetWidth, dragging: false };
     }
@@ -296,7 +296,9 @@ backupFile.onchange = async () => {
 };
 
 function editTitle(task, label) {
-  if (saving || label.hidden) return;
+  const surface = label.closest(".task-surface");
+  if (saving || surface.nextElementSibling?.matches(".title-editor")) return;
+  closeOpenRow?.();
   const editor = document.createElement("form");
   const input = document.createElement("input");
   const submit = document.createElement("button");
@@ -313,7 +315,7 @@ function editTitle(task, label) {
   cancel.onclick = () => {
     if (saving) return;
     editor.remove();
-    label.hidden = false;
+    label.setAttribute("aria-expanded", "false");
     label.focus();
   };
   editor.onkeydown = event => {
@@ -336,8 +338,8 @@ function editTitle(task, label) {
     }, task.id, ".task-title");
   };
   editor.append(input, submit, cancel);
-  label.hidden = true;
-  label.after(editor);
+  label.setAttribute("aria-expanded", "true");
+  surface.after(editor);
   input.focus();
   input.select();
 }
@@ -376,6 +378,7 @@ async function render() {
     title.type = "button";
     title.textContent = task.title;
     title.setAttribute("aria-label", (task.done ? "Completed. " : "") + "Edit " + task.title);
+    title.setAttribute("aria-expanded", "false");
     title.onclick = () => editTitle(task, title);
     options.className = "task-options";
     options.textContent = "⋯";

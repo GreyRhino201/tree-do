@@ -16,7 +16,8 @@ li { list-style: none; margin-bottom: .5rem; }
   position: relative;
   z-index: 1;
   background: white;
-  padding: .25rem .5rem;
+  padding: .25rem .25rem .25rem .5rem;
+  gap: .3rem;
   touch-action: pan-y pinch-zoom;
   transition: transform 160ms ease;
 }
@@ -37,7 +38,7 @@ li { list-style: none; margin-bottom: .5rem; }
 .task-actions button { flex: 1; padding-inline: .5rem; border-radius: 0; }
 .task-delete { background: #ad2828; }
 @media (prefers-reduced-motion: reduce) { .task-content { transition: none; } }
-.task-title { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: left; padding: 0 .25rem; background: transparent; color: inherit; }
+.task-title { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: left; padding: 0; background: transparent; color: inherit; }
 li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
 [hidden] { display: none !important; }
 .task-search { position: relative; margin-top: 1.25rem; }
@@ -59,9 +60,9 @@ li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
 .task-fold {
   display: grid;
   place-items: center;
-  flex: 0 0 44px;
+  flex: 0 0 28px;
   padding: 0;
-  background: #eaf0e8;
+  background: transparent;
   color: #23523f;
 }
 .task-fold::before {
@@ -81,8 +82,18 @@ li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
 .task-content.delete-armed ~ .task-actions .task-delete { flex: 0 0 5.5rem; }
 
 .task-progress { flex: 0 0 auto; color: #435c50; font-size: .75rem; }
-.title-editor { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: .35rem; margin: .25rem 0; }
-.title-editor input { flex-basis: 100%; }
+.title-editor {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  margin: .25rem 0 0;
+  padding: .5rem;
+  border-radius: .5rem;
+  background: white;
+}
+.title-editor input { flex: 1 0 100%; }
+.title-editor button { min-width: 44px; }
+.title-editor button[type="button"] { background: #eaf0e8; color: #23523f; }
 .quiet-button { background: transparent; color: #23523f; padding-inline: .5rem; }
 .backup { margin-top: 1rem; }
 .backup summary { cursor: pointer; min-height: 44px; padding: .65rem .5rem; }
