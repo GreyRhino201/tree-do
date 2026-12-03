@@ -503,5 +503,26 @@ async function start() {
 
 start();
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("./sw.js").catch(error => console.error(error));
+  const updateNotice = document.querySelector("#update-notice");
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloading = false;
+
+  function reload() {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  }
+
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController) return;
+    const hasDraft = field.value || list.querySelector(".title-editor") ||
+      [...list.querySelectorAll(".subtask-form input")].some(input => input.value);
+    if (hasDraft || saving || undoEntry) updateNotice.hidden = false;
+    else reload();
+  });
+  document.querySelector("#reload-app").onclick = () => {
+    if (!saving) reload();
+  };
+  navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
+    .catch(error => console.error(error));
 }

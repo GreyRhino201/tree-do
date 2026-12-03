@@ -1,15 +1,26 @@
-const cacheName = "tree-do-shell-v13";
+const cacheName = "tree-do-shell-v14";
 const shell = ["./", "./index.html", "./style.css", "./app.js", "./manifest.webmanifest",
   "./icon-180.png", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)));
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    // Populate the entire new cache before replacing the active worker.
+    await cache.addAll(shell.map(path => new Request(new URL(path, self.registration.scope), {
+      cache: "reload"
+    })));
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener("activate", event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys
-    .filter(key => key.startsWith("tree-do-shell-") && key !== cacheName)
-    .map(key => caches.delete(key)))));
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys
+      .filter(key => key.startsWith("tree-do-shell-") && key !== cacheName)
+      .map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener("fetch", event => {
