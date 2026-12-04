@@ -295,6 +295,33 @@ backupFile.onchange = async () => {
   if (await save(store => replaceTasks(store, tasks))) status.textContent = "Backup restored.";
 };
 
+function focusTaskEditor(input, editor) {
+  const viewport = window.visualViewport;
+  let frame;
+
+  function positionEditor() {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      if (document.activeElement !== input) return;
+      const visibleTop = viewport?.offsetTop ?? 0;
+      const visibleHeight = viewport?.height ?? window.innerHeight;
+      const targetTop = visibleTop + Math.min(96, visibleHeight * 0.2);
+      const distance = editor.getBoundingClientRect().top - targetTop;
+      if (distance > 1) window.scrollBy({ top: distance, behavior: "instant" });
+    });
+  }
+
+  // The keyboard can resize the visible viewport after focus returns.
+  viewport?.addEventListener("resize", positionEditor);
+  input.addEventListener("blur", () => {
+    viewport?.removeEventListener("resize", positionEditor);
+    cancelAnimationFrame(frame);
+  }, { once: true });
+  input.focus({ preventScroll: true });
+  input.select();
+  positionEditor();
+}
+
 function editTitle(task, label) {
   const surface = label.closest(".task-surface");
   if (saving || surface.nextElementSibling?.matches(".title-editor")) return;
@@ -340,8 +367,7 @@ function editTitle(task, label) {
   editor.append(input, submit, cancel);
   label.setAttribute("aria-expanded", "true");
   surface.after(editor);
-  input.focus();
-  input.select();
+  focusTaskEditor(input, editor);
 }
 
 async function render() {
