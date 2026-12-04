@@ -19,6 +19,11 @@
         <button disabled>Add</button>
       </div>
     </form>
+    <button id="new-category" class="quiet-button" type="button" aria-expanded="false" aria-controls="category-create" disabled>+ New category</button>
+    <form id="category-create" class="row category-form" hidden>
+      <input type="text" aria-label="Category name" placeholder="Category name" maxlength="80" required>
+      <button>Create</button>
+    </form>
     <p id="status" role="status"></p>
     <p id="update-notice" hidden>
       A new version is ready. Finish any edits before reloading.
@@ -30,13 +35,13 @@
     </div>
     <p id="search-empty" role="status" hidden>No matching tasks.</p>
     <button id="completed-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="tasks" hidden></button>
-    <ul id="tasks" aria-label="Tasks"></ul>
+    <div id="tasks" aria-label="Tasks"></div>
     <div id="undo-bar" hidden>
       <span id="undo-message" role="status"></span>
       <button id="undo" type="button">Undo</button>
     </div>
     <footer class="app-footer">
-      <span class="app-version">v1.5</span>
+      <span class="app-version">v1.6</span>
       <button id="backup-toggle" type="button" aria-expanded="false" aria-controls="backup-actions">Backups</button>
       <div id="backup-actions" class="row" hidden>
         <button id="export" type="button" disabled>Export backup</button>

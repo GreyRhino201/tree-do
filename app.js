@@ -2,6 +2,8 @@ const form = document.querySelector("form");
 const field = document.querySelector("#task");
 const add = form.querySelector("button");
 const list = document.querySelector("#tasks");
+const newCategory = document.querySelector("#new-category");
+const categoryCreate = document.querySelector("#category-create");
 const status = document.querySelector("#status");
 const search = document.querySelector("#search");
 const clearSearch = document.querySelector("#clear-search");
@@ -22,6 +24,9 @@ let closeOpenRow;
 let db;
 let saving = false;
 const expanded = new Set();
+const openCategoryForms = new Set();
+const categoryNames = new Map();
+const categoryTaskDrafts = new Map();
 
 function filterTasks() {
   const query = search.value.trim().toLocaleLowerCase();
@@ -38,7 +43,13 @@ function filterTasks() {
       (!query && !showCompleted && row.dataset.done === "1");
     return !row.hidden;
   }
-  const hasMatch = [...list.children].map(matches).some(Boolean);
+  let hasMatch = false;
+  for (const section of list.children) {
+    const rows = section.querySelector(".category-tasks").children;
+    const visible = [...rows].map(matches).some(Boolean);
+    section.hidden = Boolean(query) && !visible;
+    hasMatch ||= visible;
+  }
   const count = list.querySelectorAll('li[data-done="1"]').length;
   completedToggle.hidden = !count || Boolean(query);
   completedToggle.textContent = showCompleted ? `Hide completed (${count})` : `Completed (${count})`;
@@ -60,19 +71,24 @@ completedToggle.onclick = () => {
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open("tree-do", 1);
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore("tasks", { keyPath: "id", autoIncrement: true });
+    const request = indexedDB.open("tree-do", 2);
+    request.onupgradeneeded = event => {
+      if (event.oldVersion === 0) request.result.createObjectStore("tasks", { keyPath: "id", autoIncrement: true });
+      request.result.createObjectStore("categories", { keyPath: "id", autoIncrement: true });
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      request.result.onversionchange = () => request.result.close();
+      resolve(request.result);
+    };
+    request.onblocked = () => { status.textContent = "Close other Tree Do windows to update your task storage."; };
     request.onerror = () => reject(request.error);
   });
 }
 
 function runTransaction(mode, operation) {
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction("tasks", mode);
-    const request = operation(transaction.objectStore("tasks"));
+    const transaction = db.transaction(["tasks", "categories"], mode);
+    const request = operation(transaction.objectStore("tasks"), transaction.objectStore("categories"));
     transaction.oncomplete = () => resolve(request.result);
     transaction.onabort = () => reject(transaction.error);
   });
@@ -239,9 +255,25 @@ undoButton.onclick = () => {
   });
 };
 
+function readState() {
+  return runTransaction("readonly", (tasks, categories) => {
+    const taskRequest = tasks.getAll();
+    const categoryRequest = categories.getAll();
+    return { get result() { return { tasks: taskRequest.result, categories: categoryRequest.result }; } };
+  });
+}
+
 function readBackup(text) {
   const data = JSON.parse(text);
-  if (data?.version !== 1 || !Array.isArray(data.tasks)) throw new Error("Invalid backup");
+  if (![1, 2].includes(data?.version) || !Array.isArray(data.tasks) ||
+      (data.version === 2 && !Array.isArray(data.categories))) throw new Error("Invalid backup");
+  const categories = new Map();
+  for (const category of data.version === 2 ? data.categories : []) {
+    if (!category || !Number.isSafeInteger(category.id) || category.id < 1 ||
+        categories.has(category.id) || typeof category.name !== "string" ||
+        !category.name.trim() || category.name.length > 80) throw new Error("Invalid category");
+    categories.set(category.id, { id: category.id, name: category.name });
+  }
   const byId = new Map();
   for (const task of data.tasks) {
     if (!task || !Number.isSafeInteger(task.id) || task.id < 1 || byId.has(task.id) ||
@@ -252,6 +284,16 @@ function readBackup(text) {
     }
     const clean = { id: task.id, title: task.title, done: task.done };
     if (task.parentId != null) clean.parentId = task.parentId;
+    if (data.version === 2 && task.categoryId != null) {
+      if (task.parentId != null || !categories.has(task.categoryId)) throw new Error("Invalid task category");
+      clean.categoryId = task.categoryId;
+    }
+    if (data.version === 2 && task.position != null) {
+      if (!Number.isSafeInteger(task.position) || task.position < 0 || task.parentId != null) {
+        throw new Error("Invalid task position");
+      }
+      clean.position = task.position;
+    }
     byId.set(task.id, clean);
   }
   for (const task of byId.values()) {
@@ -261,7 +303,7 @@ function readBackup(text) {
       if (!item || depth > 2) throw new Error("Invalid subtask hierarchy");
     }
   }
-  return [...byId.values()];
+  return { tasks: [...byId.values()], categories: [...categories.values()] };
 }
 
 backupToggle.onclick = () => {
@@ -271,8 +313,8 @@ backupToggle.onclick = () => {
 
 exportButton.onclick = async () => {
   try {
-    const tasks = await runTransaction("readonly", store => store.getAll());
-    const blob = new Blob([JSON.stringify({ version: 1, tasks }, null, 2)], { type: "application/json" });
+    const state = await readState();
+    const blob = new Blob([JSON.stringify({ version: 2, ...state }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -291,15 +333,26 @@ backupFile.onchange = async () => {
   const file = backupFile.files[0];
   backupFile.value = "";
   if (!file) return;
-  let tasks;
+  let backup;
   try {
-    tasks = readBackup(await file.text());
+    backup = readBackup(await file.text());
   } catch {
     status.textContent = "This file is not a valid Tree Do backup.";
     return;
   }
-  if (!confirm(`Replace all tasks on this device with ${tasks.length} tasks from this backup?`)) return;
-  if (await save(store => replaceTasks(store, tasks))) status.textContent = "Backup restored.";
+  if (!confirm(`Replace all tasks and categories on this device with this backup (${backup.tasks.length} tasks)?`)) return;
+  if (await save((tasks, categories) => {
+    const request = replaceTasks(tasks, backup.tasks);
+    categories.clear();
+    for (const category of backup.categories) categories.put(category);
+    tasks.transaction.addEventListener("complete", () => {
+      openCategoryForms.clear();
+      categoryNames.clear();
+      categoryTaskDrafts.clear();
+      expanded.clear();
+    }, { once: true });
+    return request;
+  })) status.textContent = "Backup restored.";
 };
 
 function focusTaskEditor(input, editor) {
@@ -377,8 +430,177 @@ function editTitle(task, label) {
   focusTaskEditor(input, editor);
 }
 
+function inCategory(task, id) {
+  return task.parentId == null && (task.categoryId ?? 0) === id;
+}
+
+function compareTasks(a, b) {
+  return Number(a.done) - Number(b.done) ||
+    (a.position ?? a.id) - (b.position ?? b.id) || a.id - b.id;
+}
+
+function moveTask(store, categoryId, taskId, direction) {
+  const request = store.getAll();
+  request.onsuccess = () => {
+    const tasks = request.result.filter(task => inCategory(task, categoryId)).sort(compareTasks);
+    const index = tasks.findIndex(task => task.id === taskId);
+    const target = tasks[index + direction];
+    if (index < 0 || !target || target.done !== tasks[index].done) return;
+    [tasks[index], tasks[index + direction]] = [target, tasks[index]];
+    tasks.forEach((task, position) => {
+      if (task.position !== position) store.put({ ...task, position });
+    });
+  };
+  return request;
+}
+
+function addCategoryTask(store, categoryId, title) {
+  return store.add(categoryId ? { title, done: false, categoryId } : { title, done: false });
+}
+
+function categoryForm(label, value, actionText, submit) {
+  const form = document.createElement("form");
+  const input = document.createElement("input");
+  const button = document.createElement("button");
+  form.className = "row category-form";
+  input.type = "text";
+  input.required = true;
+  input.maxLength = actionText === "Add" ? 200 : 80;
+  input.placeholder = label;
+  input.setAttribute("aria-label", label);
+  input.value = value;
+  button.textContent = actionText;
+  form.append(input, button);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const value = input.value.trim();
+    if (value && !saving) submit(value);
+  };
+  return form;
+}
+
+function categoryButton(glyph, label) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "category-icon";
+  button.textContent = glyph;
+  button.setAttribute("aria-label", label);
+  return button;
+}
+
+function renderCategory(category, tasks, renderTask) {
+  const { id, name } = category;
+  const section = document.createElement("section");
+  const header = document.createElement("div");
+  const heading = document.createElement("h2");
+  const rule = document.createElement("span");
+  const addTask = categoryButton("+", "Add task to " + name);
+  const edit = categoryButton("✎", categoryNames.has(id) ? "Cancel editing " + name : "Edit " + name);
+  const rows = document.createElement("ul");
+  section.dataset.category = id;
+  header.className = "category-heading";
+  heading.textContent = name;
+  rule.className = "category-rule";
+  header.append(heading, rule, addTask, edit);
+  section.append(header);
+
+  const taskForm = categoryForm("New task in " + name, categoryTaskDrafts.get(id) ?? "", "Add", async title => {
+    categoryTaskDrafts.delete(id);
+    if (await save(store => addCategoryTask(store, id, title))) {
+      list.querySelector(`[data-category="${id}"] .category-add input`)?.focus();
+    } else {
+      categoryTaskDrafts.set(id, title);
+    }
+  });
+  taskForm.classList.add("category-add");
+  taskForm.id = "add-to-category-" + id;
+  taskForm.hidden = !openCategoryForms.has(id);
+  taskForm.firstElementChild.oninput = event => categoryTaskDrafts.set(id, event.target.value);
+  addTask.setAttribute("aria-controls", taskForm.id);
+  addTask.setAttribute("aria-expanded", String(!taskForm.hidden));
+  addTask.onclick = () => {
+    taskForm.hidden = !taskForm.hidden;
+    addTask.setAttribute("aria-expanded", String(!taskForm.hidden));
+    if (taskForm.hidden) openCategoryForms.delete(id);
+    else {
+      openCategoryForms.add(id);
+      taskForm.firstElementChild.focus();
+    }
+  };
+  section.append(taskForm);
+
+  edit.setAttribute("aria-expanded", String(categoryNames.has(id)));
+  edit.onclick = () => {
+    if (saving) return;
+    if (categoryNames.has(id)) categoryNames.delete(id);
+    else categoryNames.set(id, name);
+    const replacement = renderCategory(category, tasks, renderTask);
+    closeOpenRow?.();
+    section.replaceWith(replacement);
+    filterTasks();
+    (replacement.querySelector(".category-rename input") ?? replacement.querySelector(".category-heading button:last-child")).focus();
+  };
+  if (categoryNames.has(id) && id) {
+    const rename = categoryForm("Category name", categoryNames.get(id), "Save", async name => {
+      categoryNames.delete(id);
+      if (await save((_, categories) => categories.put({ id, name }))) {
+        list.querySelector(`[data-category="${id}"] .category-heading button:last-child`)?.focus();
+      } else {
+        categoryNames.set(id, name);
+      }
+    });
+    rename.classList.add("category-rename");
+    rename.firstElementChild.oninput = event => categoryNames.set(id, event.target.value);
+    section.append(rename);
+  }
+  if (!id) {
+    edit.setAttribute("aria-label", "Reorder uncategorized tasks");
+    if (categoryNames.has(id)) edit.textContent = "✓";
+  }
+
+  rows.className = "category-tasks";
+  rows.setAttribute("aria-label", name);
+  const reordering = categoryNames.has(id);
+  rows.append(...tasks.map((task, index) => {
+    const row = renderTask(task, 0);
+    if (reordering) {
+      const arrows = document.createElement("div");
+      arrows.className = "task-order";
+      for (const [direction, glyph, word] of [[-1, "↑", "up"], [1, "↓", "down"]]) {
+        const button = categoryButton(glyph, `Move ${task.title} ${word}`);
+        button.classList.add("move-" + word);
+        button.disabled = tasks[index + direction]?.done !== task.done;
+        button.onclick = () => save(store => moveTask(store, id, task.id, direction), task.id,
+          ".move-" + word);
+        arrows.append(button);
+      }
+      row.querySelector(".task-content").append(arrows);
+    }
+    return row;
+  }));
+  section.append(rows);
+  return section;
+}
+
+newCategory.onclick = () => {
+  categoryCreate.hidden = !categoryCreate.hidden;
+  newCategory.setAttribute("aria-expanded", String(!categoryCreate.hidden));
+  if (!categoryCreate.hidden) categoryCreate.querySelector("input").focus();
+};
+categoryCreate.onsubmit = async event => {
+  event.preventDefault();
+  const field = categoryCreate.querySelector("input");
+  const name = field.value.trim();
+  if (name && await save((_, categories) => categories.add({ name }))) {
+    field.value = "";
+    categoryCreate.hidden = true;
+    newCategory.setAttribute("aria-expanded", "false");
+    newCategory.focus();
+  }
+};
+
 async function render() {
-  const tasks = await runTransaction("readonly", store => store.getAll());
+  const { tasks, categories } = await readState();
   closeOpenRow?.();
   const byParent = new Map();
   for (const task of tasks) {
@@ -387,7 +609,7 @@ async function render() {
     byParent.get(parent).push(task);
   }
   for (const siblings of byParent.values()) {
-    siblings.sort((a, b) => Number(a.done) - Number(b.done) || a.id - b.id);
+    siblings.sort(compareTasks);
   }
 
   function renderTask(task, depth) {
@@ -483,7 +705,16 @@ async function render() {
     return row;
   }
 
-  list.replaceChildren(...(byParent.get(null) ?? []).map(task => renderTask(task, 0)));
+  const roots = byParent.get(null) ?? [];
+  const sections = [];
+  if (!categories.length || roots.some(task => inCategory(task, 0)) || openCategoryForms.has(0)) {
+    sections.push(renderCategory({ id: 0, name: "Uncategorized" },
+      roots.filter(task => inCategory(task, 0)), renderTask));
+  }
+  for (const category of categories) {
+    sections.push(renderCategory(category, roots.filter(task => inCategory(task, category.id)), renderTask));
+  }
+  list.replaceChildren(...sections);
   filterTasks();
 }
 
@@ -503,8 +734,9 @@ async function save(operation, focusId, selector = ".task-options", undo) {
     await render();
     if (focusId != null) {
       const target = list.querySelector(`li[data-id="${focusId}"] ${selector}`);
-      if (target && !target.closest("[hidden]")) target.focus();
+      if (target && !target.disabled && !target.closest("[hidden]")) target.focus();
       else if (undo?.after) undoButton.focus();
+      else if (target?.disabled) target.closest(".task-order")?.querySelector("button:not(:disabled)")?.focus();
     } else if (undo?.after) {
       undoButton.focus();
     }
@@ -522,7 +754,7 @@ form.onsubmit = async event => {
   const title = field.value.trim();
   if (!title || add.disabled || saving) return;
   const previous = field.value;
-  if (await save(store => store.add({ title, done: false })) && field.value === previous) field.value = "";
+  if (await save(store => addCategoryTask(store, 0, title)) && field.value === previous) field.value = "";
 };
 
 async function start() {
@@ -532,6 +764,7 @@ async function start() {
     add.disabled = false;
     exportButton.disabled = false;
     importButton.disabled = false;
+    newCategory.disabled = false;
   } catch {
     status.textContent = "Could not open local storage. Reload to try again.";
   }
@@ -551,8 +784,9 @@ if ("serviceWorker" in navigator) {
 
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (!hadController) return;
-    const hasDraft = field.value || list.querySelector(".title-editor") ||
-      [...list.querySelectorAll(".subtask-form input")].some(input => input.value);
+    const hasDraft = field.value || categoryCreate.querySelector("input").value ||
+      list.querySelector(".title-editor, .category-rename") ||
+      [...list.querySelectorAll(".subtask-form input, .category-add input")].some(input => input.value);
     if (hasDraft || saving || undoEntry) updateNotice.hidden = false;
     else reload();
   });

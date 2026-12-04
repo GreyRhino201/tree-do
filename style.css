@@ -125,3 +125,12 @@ main { padding-bottom: 5rem; }
   cursor: pointer;
 }
 #backup-actions { justify-content: center; flex-wrap: wrap; margin-top: 0; font-size: 1rem; }
+#new-category { font-size: .85rem; }
+.category-heading { display: flex; align-items: center; gap: .35rem; margin-top: .75rem; }
+.category-heading h2 { margin: 0; color: #435c50; font-size: .9rem; font-weight: 650; overflow-wrap: anywhere; min-width: 0; }
+.category-rule { flex: 1; min-width: .5rem; border-top: 1px solid #aebfb2; }
+.category-icon { width: 44px; flex: 0 0 44px; padding: 0; color: #23523f; background: transparent; font-size: 1.2rem; }
+.category-form { margin: .25rem 0 .5rem; }
+.category-tasks { margin: 0; }
+.task-order { display: flex; flex: 0 0 auto; }
+.task-order .category-icon { width: 36px; flex-basis: 36px; }
