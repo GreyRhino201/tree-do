@@ -31,19 +31,19 @@
     <p id="search-empty" role="status" hidden>No matching tasks.</p>
     <button id="completed-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="tasks" hidden></button>
     <ul id="tasks" aria-label="Tasks"></ul>
-    <details class="backup">
-      <summary>Backups</summary>
-      <div class="row">
-        <button id="export" type="button" disabled>Export backup</button>
-        <button id="import" type="button" disabled>Import backup</button>
-        <input id="backup-file" type="file" accept=".json,application/json" hidden>
-      </div>
-    </details>
     <div id="undo-bar" hidden>
       <span id="undo-message" role="status"></span>
       <button id="undo" type="button">Undo</button>
     </div>
-    <footer class="app-version">v1.4</footer>
+    <footer class="app-footer">
+      <span class="app-version">v1.5</span>
+      <button id="backup-toggle" type="button" aria-expanded="false" aria-controls="backup-actions">Backups</button>
+      <div id="backup-actions" class="row" hidden>
+        <button id="export" type="button" disabled>Export backup</button>
+        <button id="import" type="button" disabled>Import backup</button>
+        <input id="backup-file" type="file" accept=".json,application/json" hidden>
+      </div>
+    </footer>
   </main>
 </body>
 </html>

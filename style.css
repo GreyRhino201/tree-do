@@ -95,8 +95,6 @@ li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
 .title-editor button { min-width: 44px; }
 .title-editor button[type="button"] { background: #eaf0e8; color: #23523f; }
 .quiet-button { background: transparent; color: #23523f; padding-inline: .5rem; }
-.backup { margin-top: 1rem; }
-.backup summary { cursor: pointer; min-height: 44px; padding: .65rem .5rem; }
 main { padding-bottom: 5rem; }
 #undo-bar {
   position: fixed;
@@ -118,4 +116,12 @@ main { padding-bottom: 5rem; }
 @media (max-width: 390px) {
   .task-content { gap: .25rem; }
 }
-.app-version { margin-top: 1.5rem; color: #435c50; font-size: .7rem; text-align: center; }
+.app-footer { margin-top: 1.5rem; color: #435c50; font-size: .7rem; text-align: center; }
+#backup-toggle {
+  padding: 0 .4rem;
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+#backup-actions { justify-content: center; flex-wrap: wrap; margin-top: 0; font-size: 1rem; }

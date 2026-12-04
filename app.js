@@ -10,6 +10,8 @@ const completedToggle = document.querySelector("#completed-toggle");
 const undoBar = document.querySelector("#undo-bar");
 const undoMessage = document.querySelector("#undo-message");
 const undoButton = document.querySelector("#undo");
+const backupToggle = document.querySelector("#backup-toggle");
+const backupActions = document.querySelector("#backup-actions");
 const exportButton = document.querySelector("#export");
 const importButton = document.querySelector("#import");
 const backupFile = document.querySelector("#backup-file");
@@ -261,6 +263,11 @@ function readBackup(text) {
   }
   return [...byId.values()];
 }
+
+backupToggle.onclick = () => {
+  backupActions.hidden = !backupActions.hidden;
+  backupToggle.setAttribute("aria-expanded", String(!backupActions.hidden));
+};
 
 exportButton.onclick = async () => {
   try {

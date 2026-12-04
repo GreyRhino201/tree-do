@@ -14,7 +14,7 @@ import subprocess
 
 html = Path("index.html")
 worker = Path("sw.js")
-label = r'(<footer class="app-version">)v1\.(\d+)(</footer>)'
+label = r'(<(?:footer|span) class="app-version">)v1\.(\d+)(</(?:footer|span)>)'
 cache = r'(const cacheName = "tree-do-shell-v)\d+(";)'
 
 previous = subprocess.run(
