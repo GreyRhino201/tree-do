@@ -129,6 +129,7 @@ document.addEventListener("keydown", event => {
   if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key === "/" && !event.target.matches("input, textarea, [contenteditable]")) {
     event.preventDefault();
+    if (!calendar.hidden) showCalendar(false);
     search.focus();
     search.select();
   } else if (event.target === search && event.key === "Escape") {
@@ -245,7 +246,7 @@ function enableSwipe(row, content, options, actions, complete) {
   return close;
 }
 
-function updateTree(tasks, id, action, title) {
+function updateTree(tasks, id, action, title, dueBy) {
   const byId = new Map(tasks.map(task => [task.id, task]));
   const task = byId.get(id);
   if (!task) return;
@@ -256,7 +257,7 @@ function updateTree(tasks, id, action, title) {
     else item.done = done;
   }
   if (action === "add") {
-    appendItem(tasks, { title, parentId: id, done: false });
+    appendItem(tasks, { title, parentId: id, done: false, dueBy });
     task.done = false;
   } else {
     changeBranch(task, !task.done);
@@ -301,6 +302,10 @@ function readBackup(text) {
       throw new Error("Invalid task");
     }
     const clean = { id: task.id, title: task.title, done: task.done };
+    if (task.dueBy != null) {
+      if (!validDate(task.dueBy)) throw Error("Invalid due date");
+      clean.dueBy = task.dueBy;
+    }
     if (task.parentId != null) clean.parentId = task.parentId;
     if (data.version === 2 && task.categoryId != null) {
       if (task.parentId != null || !categories.has(task.categoryId)) throw new Error("Invalid task category");
@@ -418,6 +423,7 @@ function editTitle(task, label) {
   const submit = document.createElement("button");
   const cancel = document.createElement("button");
   editor.className = "title-editor";
+  const due = dueControl(editor, task.dueBy, true);
   input.type = "text";
   input.value = task.title;
   input.maxLength = 200;
@@ -442,12 +448,16 @@ function editTitle(task, label) {
     event.preventDefault();
     const title = input.value.trim();
     if (!title) return;
-    if (title === task.title) return cancel.onclick();
+    if (title === task.title && due.value === (task.dueBy || "")) return cancel.onclick();
     await save(tasks => {
-      tasks.find(item => item.id === task.id).title = title;
+      const item = tasks.find(item => item.id === task.id);
+      item.title = title;
+      if (due.value) item.dueBy = due.value;
+      else delete item.dueBy;
     }, task.id, ".task-title");
   };
-  editor.append(input, submit, cancel);
+  editor.prepend(input);
+  editor.append(submit, cancel);
   label.setAttribute("aria-expanded", "true");
   surface.after(editor);
   focusTaskEditor(input, editor);
@@ -471,8 +481,8 @@ function moveTask(items, categoryId, taskId, direction) {
   tasks.forEach((task, position) => { task.position = position; });
 }
 
-function addCategoryTask(tasks, categoryId, title) {
-  appendItem(tasks, categoryId ? { title, done: false, categoryId } : { title, done: false });
+function addCategoryTask(tasks, categoryId, title, dueBy) {
+  appendItem(tasks, { title, done: false, categoryId: categoryId || undefined, dueBy: dueBy || undefined });
 }
 
 function categoryForm(label, value, actionText, submit) {
@@ -536,7 +546,7 @@ function renderCategory(category, tasks, renderTask) {
 
   const taskForm = categoryForm("New task in " + name, categoryTaskDrafts.get(id) ?? "", "Add", async title => {
     categoryTaskDrafts.delete(id);
-    if (await save(store => addCategoryTask(store, id, title))) {
+    if (await save(store => addCategoryTask(store, id, title, taskDue.value))) {
       const wasCollapsed = collapsedCategories.delete(id);
       if (search.value) resetSearch();
       else if (wasCollapsed) filterTasks();
@@ -545,6 +555,7 @@ function renderCategory(category, tasks, renderTask) {
       categoryTaskDrafts.set(id, title);
     }
   });
+  const taskDue = dueControl(taskForm);
   taskForm.classList.add("category-add");
   taskForm.id = "add-to-category-" + id;
   taskForm.hidden = !openCategoryForms.has(id);
@@ -676,6 +687,13 @@ function render() {
     title.type = "button";
     title.textContent = task.title;
     title.setAttribute("aria-label", (task.done ? "Completed. " : "") + "Edit " + task.title);
+    if (task.dueBy) {
+      const badge = document.createElement("time");
+      badge.dateTime = task.dueBy;
+      badge.className = "due-label";
+      title.append(badge);
+      describeDue(badge, task);
+    }
     title.setAttribute("aria-expanded", "false");
     title.onclick = () => editTitle(task, title);
     options.className = "task-options";
@@ -756,7 +774,7 @@ function render() {
         for (let item = row; item; item = item.parentElement.closest("li")) {
           ancestors.push(Number(item.dataset.id));
         }
-        if (await save(store => updateTree(store, task.id, "add", value))) {
+        if (await save(store => updateTree(store, task.id, "add", value, subDue.value || undefined))) {
           ancestors.forEach(id => expanded.add(id));
           collapsedCategories.delete(categoryId);
           resetSearch();
@@ -764,6 +782,7 @@ function render() {
         }
       };
       editor.append(input, submit);
+      const subDue = dueControl(editor);
       branch.append(nested, editor);
       row.append(branch);
     }
@@ -781,6 +800,7 @@ function render() {
   }
   list.replaceChildren(...sections);
   filterTasks();
+  if (!calendar.hidden) renderCalendar();
 }
 
 async function save(operation, focusId, selector = ".task-options", undo) {
@@ -822,8 +842,10 @@ form.onsubmit = async event => {
   const title = field.value.trim();
   if (!title || add.disabled || saving) return;
   const previous = field.value;
-  if (await save(store => addCategoryTask(store, 0, title)) && field.value === previous) {
+  if (await save(store => addCategoryTask(store, 0, title, quickDue.value)) && field.value === previous) {
     field.value = "";
+    quickDue.value = "";
+    quickDue.oninput();
     const wasCollapsed = collapsedCategories.delete(0);
     if (search.value) resetSearch();
     else if (wasCollapsed) filterTasks();
@@ -844,7 +866,7 @@ if ("serviceWorker" in navigator) {
 
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (!hadController) return;
-    const hasDraft = field.value || categoryCreate.querySelector("input").value ||
+    const hasDraft = field.value || quickDue.value || dayInput.value || categoryCreate.querySelector("input").value ||
       list.querySelector(".title-editor, .category-rename") ||
       [...list.querySelectorAll(".subtask-form input, .category-add input")].some(input => input.value);
     if (hasDraft || saving || undoEntry) updateNotice.hidden = false;
@@ -856,3 +878,236 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" })
     .catch(error => console.error(error));
 }
+
+// Dates are civil days. Avoid parsing ISO strings as UTC midnight.
+function dayKey(date) {
+  return [String(date.getFullYear()).padStart(4, "0"), String(date.getMonth() + 1).padStart(2, "0"),
+    String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+function asDay(key) {
+  return new Date(key + "T12:00:00");
+}
+
+function validDate(key) {
+  return typeof key === "string" && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(key) &&
+    key >= "0001-01-01" && dayKey(asDay(key)) === key;
+}
+
+const shortDay = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+const fullDay = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" });
+const monthName = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
+
+function dueControl(container, initial = "", editing = false) {
+  const host = container.querySelector(".row") || container;
+  const panel = document.createElement("div");
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  const clear = document.createElement("button");
+  const toggle = document.createElement("button");
+  panel.className = "due-panel";
+  input.type = "date";
+  input.min = "0001-01-01";
+  input.max = "9999-12-31";
+  input.value = initial;
+  label.append("Due by", input);
+  clear.type = toggle.type = "button";
+  clear.textContent = "Clear";
+  clear.className = toggle.className = "quiet-button";
+  toggle.textContent = "Due by";
+  panel.append(label, clear);
+  if (!editing) {
+    host.classList.add("date-enabled");
+    host.insertBefore(toggle, host.querySelector("button"));
+    toggle.onclick = () => {
+      panel.hidden = !panel.hidden;
+      toggle.setAttribute("aria-expanded", String(!panel.hidden));
+      if (!panel.hidden) input.focus();
+    };
+  }
+  host.append(panel);
+  input.oninput = () => {
+    clear.hidden = !input.value;
+    panel.hidden = !editing && !input.value && document.activeElement !== input;
+    toggle.setAttribute("aria-expanded", String(!panel.hidden));
+    toggle.hidden = Boolean(input.value);
+  };
+  clear.onclick = () => {
+    input.value = "";
+    input.blur();
+    input.oninput();
+    (editing ? input : toggle).focus();
+  };
+  input.oninput();
+  return input;
+}
+
+function describeDue(badge, task) {
+  const today = dayKey(new Date());
+  const date = asDay(task.dueBy);
+  const overdue = !task.done && task.dueBy < today;
+  const year = task.dueBy.slice(0, 4);
+  const text = task.dueBy === today ? "today" :
+    shortDay.format(date) + (year === today.slice(0, 4) ? "" : " " + year);
+  badge.textContent = (overdue ? "Overdue · " : "Due ") + text;
+  badge.classList.toggle("late", overdue);
+  badge.parentElement.setAttribute("aria-label", (task.done ? "Completed. " : "") +
+    "Edit " + task.title + ", " + badge.textContent);
+}
+
+const quickDue = dueControl(form);
+const calendar = document.querySelector("#calendar");
+const viewToggle = document.querySelector("#view-toggle");
+const dayForm = document.querySelector("#day-add");
+const dayInput = dayForm.querySelector("input");
+const agenda = document.querySelector("#agenda");
+const days = document.querySelector("#days");
+let selectedDay = dayKey(new Date());
+
+function showCalendar(open) {
+  closeOpenRow?.();
+  calendar.hidden = !open;
+  document.querySelector("#list-view").hidden = open;
+  newCategory.hidden = open;
+  viewToggle.textContent = open ? "List" : "Calendar";
+  viewToggle.setAttribute("aria-expanded", String(open));
+  if (open) renderCalendar();
+  else agenda.replaceChildren();
+}
+
+function resetCalendar() {
+  selectedDay = dayKey(new Date());
+  dayForm.reset();
+  quickDue.oninput();
+  agenda.replaceChildren();
+  days.replaceChildren();
+  showCalendar(false);
+}
+
+viewToggle.onclick = () => showCalendar(calendar.hidden);
+function selectDay(key) {
+  if (saving || !validDate(key)) return;
+  selectedDay = key;
+  renderCalendar();
+}
+
+function moveMonth(offset) {
+  const date = asDay(selectedDay);
+  const day = date.getDate();
+  date.setMonth(date.getMonth() + offset + 1, 0);
+  date.setDate(Math.min(day, date.getDate()));
+  selectDay(dayKey(date));
+}
+document.querySelector("#previous-month").onclick = () => moveMonth(-1);
+document.querySelector("#next-month").onclick = () => moveMonth(1);
+document.querySelector("#today").onclick = () => selectDay(dayKey(new Date()));
+
+dayForm.onsubmit = async event => {
+  event.preventDefault();
+  const title = dayInput.value.trim();
+  if (title && await save(tasks => addCategoryTask(tasks, 0, title, selectedDay))) {
+    if (dayInput.value.trim() === title) dayInput.value = "";
+    dayInput.focus();
+  }
+};
+
+function openScheduledTask(task, parents, categoryId) {
+  showCalendar(false);
+  resetSearch();
+  if (task.done || parents.some(parent => parent.done)) showCompleted = true;
+  collapsedCategories.delete(categoryId);
+  for (const parent of parents) expanded.add(parent.id);
+  filterTasks();
+  const button = list.querySelector(`li[data-id="${task.id}"] .task-title`);
+  button.focus();
+  button.click();
+}
+
+function renderCalendar() {
+  const today = dayKey(new Date());
+  const date = asDay(selectedDay);
+  const month = selectedDay.slice(0, 7);
+  const scheduled = new Map();
+  for (const task of board.tasks) {
+    if (!task.dueBy?.startsWith(month)) continue;
+    if (!scheduled.has(task.dueBy)) scheduled.set(task.dueBy, []);
+    scheduled.get(task.dueBy).push(task);
+  }
+  document.querySelector("#month-label").textContent = monthName.format(date);
+  document.querySelector("#day-label").textContent = fullDay.format(date);
+  document.querySelector("#previous-month").disabled = month === "0001-01";
+  document.querySelector("#next-month").disabled = month === "9999-12";
+  days.replaceChildren();
+  date.setDate(1);
+  while (dayKey(date).startsWith(month)) {
+    const key = dayKey(date);
+    const entries = scheduled.get(key) || [];
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = date.getDate();
+    button.setAttribute("aria-pressed", String(key === selectedDay));
+    if (key === today) button.setAttribute("aria-current", "date");
+    if (date.getDate() === 1) button.style.gridColumnStart = (date.getDay() + 6) % 7 + 1;
+    const pending = entries.filter(task => !task.done).length;
+    button.setAttribute("aria-label", fullDay.format(date) + ", " + pending + " open, " +
+      (entries.length - pending) + " completed");
+    if (entries.length) {
+      const count = document.createElement("span");
+      count.textContent = pending || "✓";
+      count.className = pending && key < today ? "late" : "";
+      button.append(count);
+    }
+    button.onclick = () => {
+      selectDay(key);
+      days.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+    };
+    days.append(button);
+    date.setDate(date.getDate() + 1);
+  }
+
+  const items = scheduled.get(selectedDay) || [];
+  const byTask = new Map(board.tasks.map(task => [task.id, task]));
+  const categories = new Map(board.categories.map(category => [category.id, category.name]));
+  agenda.replaceChildren();
+  document.querySelector("#day-empty").hidden = items.length > 0;
+  for (const task of items.sort(compareTasks)) {
+    const parents = [];
+    let root = task;
+    while (root.parentId) {
+      root = byTask.get(root.parentId);
+      parents.unshift(root);
+    }
+    const row = document.createElement("li");
+    row.className = "task-content";
+    row.dataset.done = Number(task.done);
+    const check = document.createElement("button");
+    check.className = "task-check";
+    check.setAttribute("aria-label", (task.done ? "Reopen " : "Complete ") + task.title);
+    check.onclick = () => save(tasks => updateTree(tasks, task.id, "toggle"), null, undefined,
+      { message: task.done ? "Task reopened." : "Task completed." });
+    const title = document.createElement("button");
+    title.className = "task-title";
+    title.textContent = task.title;
+    const path = document.createElement("small");
+    path.textContent = [categories.get(root.categoryId) || "Uncategorized",
+      ...parents.map(parent => parent.title)].join(" › ");
+    title.append(path);
+    title.onclick = () => openScheduledTask(task, parents, root.categoryId || 0);
+    row.append(check, title);
+    agenda.append(row);
+  }
+}
+
+let lastToday = dayKey(new Date());
+function refreshDates() {
+  const today = dayKey(new Date());
+  if (!board || lastToday === today) return;
+  lastToday = today;
+  const tasks = new Map(board.tasks.map(task => [task.id, task]));
+  for (const badge of list.querySelectorAll(".due-label")) {
+    describeDue(badge, tasks.get(Number(badge.closest("li").dataset.id)));
+  }
+  if (!calendar.hidden) renderCalendar();
+}
+document.addEventListener("visibilitychange", refreshDates);
+setInterval(refreshDates, 60000);

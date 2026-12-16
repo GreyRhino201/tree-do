@@ -51,6 +51,7 @@ function clearList() {
   revision = undefined;
   list.replaceChildren();
   form.reset();
+  resetCalendar();
   categoryCreate.reset();
   categoryCreate.hidden = true;
   newCategory.textContent = "+ New category";
@@ -70,7 +71,7 @@ function clearList() {
 }
 
 function hasDraft() {
-  return field.value || categoryCreate.querySelector("input").value ||
+  return field.value || quickDue.value || dayInput.value || categoryCreate.querySelector("input").value ||
     list.querySelector(".title-editor, .category-rename, input:focus") ||
     [...list.querySelectorAll("input")].some(input => input.value) ||
     [...categoryTaskDrafts.values()].some(Boolean);

@@ -68,6 +68,7 @@
     <div id="workspace" hidden>
       <header>
         <h1 id="list-title">Personal</h1>
+        <button id="view-toggle" type="button" aria-controls="calendar" aria-expanded="false">Calendar</button>
         <button id="new-category" class="quiet-button" type="button" aria-expanded="false" aria-controls="category-create" disabled>+ New category</button>
         <button id="backup-toggle" type="button" aria-expanded="false" aria-controls="backup-actions">Backups</button>
       </header>
@@ -76,42 +77,63 @@
         <button id="import" type="button" disabled>Import backup</button>
         <input id="backup-file" type="file" accept=".json,application/json" hidden>
       </div>
-      <form id="quick-add">
-        <div class="row">
-          <input id="task" required maxlength="200" placeholder="New task" aria-label="New task">
-          <button disabled>Add</button>
-        </div>
-      </form>
-      <form id="category-create" class="row category-form" hidden>
-        <input type="text" aria-label="Category name" placeholder="Category name" maxlength="80" required>
-        <button>Create</button>
-      </form>
       <p id="status" role="status"></p>
       <p id="update-notice" hidden>
         A new version is ready. Finish any edits before reloading.
         <button id="reload-app" type="button">Reload</button>
       </p>
-      <div class="row task-search" role="search">
-        <div class="search-field">
-          <input id="search" type="search" aria-label="Search tasks and categories" placeholder="Search tasks and categories" enterkeyhint="search">
-          <button id="clear-search" type="button" aria-label="Clear search" hidden>×</button>
+      <section id="calendar" aria-label="Task calendar" hidden>
+        <div class="month-nav">
+          <button type="button" id="previous-month" aria-label="Previous month">‹</button>
+          <h2 id="month-label" aria-live="polite"></h2>
+          <button type="button" id="next-month" aria-label="Next month">›</button>
+          <button type="button" id="today">Today</button>
         </div>
-        <button id="completed-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="tasks" hidden></button>
+        <div class="weekdays" aria-hidden="true">
+          <span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>
+        </div>
+        <div id="days"></div>
+        <h2 id="day-label" aria-live="polite"></h2>
+        <form id="day-add" class="row">
+          <input type="text" required maxlength="200" aria-label="New task for selected day" placeholder="New task for this day">
+          <button>Add</button>
+        </form>
+        <ul id="agenda" aria-labelledby="day-label"></ul>
+        <p id="day-empty">Nothing due on this day.</p>
+      </section>
+      <div id="list-view">
+        <form id="quick-add">
+          <div class="row">
+            <input id="task" required maxlength="200" placeholder="New task" aria-label="New task">
+            <button disabled>Add</button>
+          </div>
+        </form>
+        <form id="category-create" class="row category-form" hidden>
+          <input type="text" aria-label="Category name" placeholder="Category name" maxlength="80" required>
+          <button>Create</button>
+        </form>
+        <div class="row task-search" role="search">
+          <div class="search-field">
+            <input id="search" type="search" aria-label="Search tasks and categories" placeholder="Search tasks and categories" enterkeyhint="search">
+            <button id="clear-search" type="button" aria-label="Clear search" hidden>×</button>
+          </div>
+          <button id="completed-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="tasks" hidden></button>
+        </div>
+        <p id="search-status" role="status" hidden>No matching tasks.</p>
+        <div id="tasks" aria-label="Tasks"></div>
       </div>
-      <p id="search-status" role="status" hidden>No matching tasks.</p>
-      <div id="tasks" aria-label="Tasks"></div>
       <div id="undo-bar" hidden>
         <span id="undo-message" role="status"></span>
         <button id="undo" type="button">Undo</button>
       </div>
       <details class="tips">
         <summary>Task shortcuts</summary>
-        <p>Swipe right to complete or reopen. Swipe left or tap ⋯ for actions. Tap a title to edit it. Use + beside a task to add a subtask.</p>
+        <p>Swipe right to complete or reopen. Swipe left or tap ⋯ for actions. Tap a title to edit it or change its due date. Use + beside a task to add a subtask.</p>
         <p>Press / to search and Escape to clear. Search includes completed tasks.</p>
       </details>
     </div>
     <footer class="app-footer">
-      <span class="app-version">v1.9</span>
+      <span class="app-version">v1.10</span>
     </footer>
   </main>
 </body>
