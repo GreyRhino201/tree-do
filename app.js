@@ -29,6 +29,33 @@ const categoryNames = new Map();
 const categoryTaskDrafts = new Map();
 
 const searchFolds = new Map();
+const collapsedCategories = new Set();
+const searchCategories = new Set();
+const transitions = new WeakMap();
+
+// Hide only after closing so the surrounding rows move with the panel.
+function setPanel(panel, toggle, open, animate = false) {
+  const prior = transitions.get(panel);
+  const motion = animate && panel.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const from = motion ? panel.getBoundingClientRect().height : 0;
+  prior?.cancel();
+  transitions.delete(panel);
+  toggle.setAttribute("aria-expanded", String(open));
+  panel.inert = !open;
+  panel.hidden = !open && !motion;
+  if (!motion) return;
+  const to = open ? panel.getBoundingClientRect().height : 0;
+  const animation = panel.animate([
+    { height: from + "px", overflow: "hidden" },
+    { height: to + "px", overflow: "hidden" }
+  ], { duration: open ? 155 : 125, easing: "ease-out" });
+  transitions.set(panel, animation);
+  animation.onfinish = () => {
+    if (transitions.get(panel) !== animation) return;
+    panel.hidden = !open;
+    transitions.delete(panel);
+  };
+}
 
 function normalize(text) {
   return text.toLocaleLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
@@ -49,8 +76,7 @@ function filterTasks() {
     if (children) {
       const id = Number(row.dataset.id);
       const open = query ? searchFolds.get(id) ?? descendantMatches : expanded.has(id);
-      branch.hidden = !open;
-      row.querySelector(".task-fold").setAttribute("aria-expanded", String(open));
+      setPanel(branch, row.querySelector(".task-fold"), open);
     }
     row.hidden = (!titleMatches && !descendantMatches) ||
       (!query && !showCompleted && row.dataset.done === "1");
@@ -58,6 +84,8 @@ function filterTasks() {
   }
   for (const section of list.children) {
     const rows = section.querySelector(".category-tasks");
+    const collapsed = query ? searchCategories : collapsedCategories;
+    setPanel(rows, section.querySelector(".category-fold"), !collapsed.has(Number(section.dataset.category)));
     const name = normalize(rows.getAttribute("aria-label"));
     const terms = words.filter(word => !name.includes(word));
     const visible = [...rows.children].map(row => matches(row, terms)).some(Boolean);
@@ -66,7 +94,8 @@ function filterTasks() {
   }
   const done = list.querySelectorAll('li[data-done="1"]').length;
   completedToggle.hidden = !done || Boolean(query);
-  completedToggle.textContent = showCompleted ? `Hide completed (${done})` : `Show completed (${done})`;
+  completedToggle.textContent = `Done (${done})`;
+  completedToggle.setAttribute("aria-label", `${showCompleted ? "Hide" : "Show"} completed tasks (${done})`);
   completedToggle.setAttribute("aria-expanded", String(showCompleted));
   clearSearch.hidden = search.value === "";
   searchStatus.hidden = !db || !query;
@@ -77,6 +106,7 @@ function filterTasks() {
 function updateSearch() {
   closeOpenRow?.();
   searchFolds.clear();
+  searchCategories.clear();
   filterTasks();
 }
 
@@ -91,9 +121,9 @@ clearSearch.onclick = () => {
   search.focus();
 };
 search.oninput = () => {
-  const scrolled = search.parentElement.getBoundingClientRect().top <= 0;
+  const scrolled = search.closest(".task-search").getBoundingClientRect().top <= 0;
   updateSearch();
-  if (scrolled) search.parentElement.scrollIntoView({ block: "start" });
+  if (scrolled) search.closest(".task-search").scrollIntoView({ block: "start" });
 };
 document.addEventListener("keydown", event => {
   if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
@@ -360,8 +390,7 @@ function readBackup(text) {
 }
 
 backupToggle.onclick = () => {
-  backupActions.hidden = !backupActions.hidden;
-  backupToggle.setAttribute("aria-expanded", String(!backupActions.hidden));
+  setPanel(backupActions, backupToggle, backupToggle.getAttribute("aria-expanded") !== "true", true);
 };
 
 exportButton.onclick = async () => {
@@ -403,6 +432,9 @@ backupFile.onchange = async () => {
       categoryNames.clear();
       categoryTaskDrafts.clear();
       expanded.clear();
+      collapsedCategories.clear();
+      searchCategories.clear();
+      searchFolds.clear();
     }, { once: true });
     return request;
   })) status.textContent = "Backup restored.";
@@ -552,7 +584,20 @@ function renderCategory(category, tasks, renderTask) {
   const rows = document.createElement("ul");
   section.dataset.category = id;
   header.className = "category-heading";
-  heading.textContent = name;
+  const fold = document.createElement("button");
+  fold.type = "button";
+  fold.className = "category-fold";
+  fold.textContent = name;
+  rows.id = "category-tasks-" + id;
+  fold.setAttribute("aria-controls", rows.id);
+  function showRows(open) {
+    const collapsed = search.value.trim() ? searchCategories : collapsedCategories;
+    if (open) collapsed.delete(id);
+    else collapsed.add(id);
+    setPanel(rows, fold, open, true);
+  }
+  fold.onclick = () => showRows(fold.getAttribute("aria-expanded") !== "true");
+  heading.append(fold);
   rule.className = "category-rule";
   header.append(heading, rule, addTask, edit);
   section.append(header);
@@ -560,7 +605,9 @@ function renderCategory(category, tasks, renderTask) {
   const taskForm = categoryForm("New task in " + name, categoryTaskDrafts.get(id) ?? "", "Add", async title => {
     categoryTaskDrafts.delete(id);
     if (await save(store => addCategoryTask(store, id, title))) {
-      resetSearch();
+      const wasCollapsed = collapsedCategories.delete(id);
+      if (search.value) resetSearch();
+      else if (wasCollapsed) filterTasks();
       list.querySelector(`[data-category="${id}"] .category-add input`)?.focus();
     } else {
       categoryTaskDrafts.set(id, title);
@@ -574,11 +621,12 @@ function renderCategory(category, tasks, renderTask) {
   addTask.setAttribute("aria-controls", taskForm.id);
   addTask.setAttribute("aria-expanded", String(!taskForm.hidden));
   addTask.onclick = () => {
-    taskForm.hidden = !taskForm.hidden;
-    addTask.textContent = taskForm.hidden ? "+" : "×";
-    addTask.setAttribute("aria-expanded", String(!taskForm.hidden));
-    if (taskForm.hidden) openCategoryForms.delete(id);
+    const open = !openCategoryForms.has(id);
+    setPanel(taskForm, addTask, open, true);
+    addTask.textContent = open ? "×" : "+";
+    if (!open) openCategoryForms.delete(id);
     else {
+      if (rows.inert) showRows(true);
       openCategoryForms.add(id);
       taskForm.firstElementChild.focus();
     }
@@ -591,18 +639,21 @@ function renderCategory(category, tasks, renderTask) {
   edit.onclick = () => {
     if (saving) return;
     if (categoryNames.has(id)) categoryNames.delete(id);
-    else categoryNames.set(id, name);
+    else {
+      categoryNames.set(id, name);
+      (search.value.trim() ? searchCategories : collapsedCategories).delete(id);
+    }
     const replacement = renderCategory(category, tasks, renderTask);
     closeOpenRow?.();
     section.replaceWith(replacement);
     filterTasks();
-    (replacement.querySelector(".category-rename input") ?? replacement.querySelector(".category-heading button:last-child")).focus();
+    (replacement.querySelector(".category-rename input") ?? replacement.querySelector(".category-edit")).focus();
   };
   if (categoryNames.has(id) && id) {
     const rename = categoryForm("Category name", categoryNames.get(id), "Save", async name => {
       categoryNames.delete(id);
       if (await save((_, categories) => categories.put({ id, name }))) {
-        list.querySelector(`[data-category="${id}"] .category-heading button:last-child`)?.focus();
+        list.querySelector(`[data-category="${id}"] .category-edit`)?.focus();
       } else {
         categoryNames.set(id, name);
       }
@@ -641,10 +692,10 @@ function renderCategory(category, tasks, renderTask) {
 }
 
 newCategory.onclick = () => {
-  categoryCreate.hidden = !categoryCreate.hidden;
-  newCategory.setAttribute("aria-expanded", String(!categoryCreate.hidden));
-  newCategory.textContent = categoryCreate.hidden ? "+ New category" : "Cancel";
-  if (!categoryCreate.hidden) categoryCreate.querySelector("input").focus();
+  const open = newCategory.getAttribute("aria-expanded") !== "true";
+  setPanel(categoryCreate, newCategory, open, true);
+  newCategory.textContent = open ? "Cancel" : "+ New category";
+  if (open) categoryCreate.querySelector("input").focus();
 };
 categoryCreate.onsubmit = async event => {
   event.preventDefault();
@@ -654,8 +705,7 @@ categoryCreate.onsubmit = async event => {
     field.value = "";
     resetSearch();
     newCategory.textContent = "+ New category";
-    categoryCreate.hidden = true;
-    newCategory.setAttribute("aria-expanded", "false");
+    setPanel(categoryCreate, newCategory, false, true);
     newCategory.focus();
   }
 };
@@ -722,7 +772,9 @@ async function render() {
     if (children.length) {
       const progress = document.createElement("span");
       progress.className = "task-progress";
-      progress.textContent = `${children.filter(child => child.done).length} of ${children.length} done`;
+      const done = children.filter(child => child.done).length;
+      progress.textContent = `${done}/${children.length}`;
+      progress.title = `${done} of ${children.length} subtasks done`;
       content.append(progress);
     }
     content.append(options);
@@ -745,11 +797,12 @@ async function render() {
       branch.id = "branch-" + task.id;
       fold.setAttribute("aria-controls", branch.id);
       fold.onclick = () => {
-        if (search.value.trim()) searchFolds.set(task.id, branch.hidden);
-        else if (branch.hidden) expanded.add(task.id);
+        const open = fold.getAttribute("aria-expanded") !== "true";
+        if (search.value.trim()) searchFolds.set(task.id, open);
+        else if (open) expanded.add(task.id);
         else expanded.delete(task.id);
-        filterTasks();
-        if (!branch.hidden && !children.length) input.focus();
+        setPanel(branch, fold, open, true);
+        if (open && !children.length) input.focus();
       };
       content.prepend(fold);
       nested.setAttribute("aria-label", "Subtasks for " + task.title);
@@ -766,12 +819,14 @@ async function render() {
         const value = input.value.trim();
         if (!value) return;
         const selector = ":scope > .task-branch > .subtask-form input";
+        const categoryId = Number(row.closest("section").dataset.category);
         const ancestors = [];
         for (let item = row; item; item = item.parentElement.closest("li")) {
           ancestors.push(Number(item.dataset.id));
         }
         if (await save(store => updateTree(store, task.id, "add", value))) {
           ancestors.forEach(id => expanded.add(id));
+          collapsedCategories.delete(categoryId);
           resetSearch();
           list.querySelector(`li[data-id="${task.id}"]`)?.querySelector(selector)?.focus();
         }
@@ -834,7 +889,9 @@ form.onsubmit = async event => {
   const previous = field.value;
   if (await save(store => addCategoryTask(store, 0, title)) && field.value === previous) {
     field.value = "";
-    resetSearch();
+    const wasCollapsed = collapsedCategories.delete(0);
+    if (search.value) resetSearch();
+    else if (wasCollapsed) filterTasks();
     field.focus();
   }
 };
