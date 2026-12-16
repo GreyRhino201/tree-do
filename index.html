@@ -12,8 +12,16 @@
 </head>
 <body>
   <main>
-    <h1>Tree Do</h1>
-    <form>
+    <header>
+      <h1>Tree Do</h1>
+      <button id="backup-toggle" type="button" aria-expanded="false" aria-controls="backup-actions">Backups</button>
+    </header>
+    <div id="backup-actions" class="row" hidden>
+      <button id="export" type="button" disabled>Export backup</button>
+      <button id="import" type="button" disabled>Import backup</button>
+      <input id="backup-file" type="file" accept=".json,application/json" hidden>
+    </div>
+    <form id="quick-add">
       <div class="row">
         <input id="task" required maxlength="200" placeholder="New task" aria-label="New task">
         <button disabled>Add</button>
@@ -30,24 +38,23 @@
       <button id="reload-app" type="button">Reload</button>
     </p>
     <div class="row task-search" role="search">
-      <input id="search" type="search" aria-label="Search tasks" placeholder="Search tasks">
+      <input id="search" type="search" aria-label="Search tasks and categories" placeholder="Search tasks and categories" enterkeyhint="search">
       <button id="clear-search" type="button" aria-label="Clear search" hidden>×</button>
     </div>
-    <p id="search-empty" role="status" hidden>No matching tasks.</p>
+    <p id="search-status" role="status" hidden>No matching tasks.</p>
     <button id="completed-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="tasks" hidden></button>
+    <details class="tips">
+      <summary>Task shortcuts</summary>
+      <p>Swipe right to complete or reopen. Swipe left or tap ⋯ for actions. Tap a title to edit it. Use + beside a task to add a subtask.</p>
+      <p>Press / to search and Escape to clear. Search includes completed tasks.</p>
+    </details>
     <div id="tasks" aria-label="Tasks"></div>
     <div id="undo-bar" hidden>
       <span id="undo-message" role="status"></span>
       <button id="undo" type="button">Undo</button>
     </div>
     <footer class="app-footer">
-      <span class="app-version">v1.6</span>
-      <button id="backup-toggle" type="button" aria-expanded="false" aria-controls="backup-actions">Backups</button>
-      <div id="backup-actions" class="row" hidden>
-        <button id="export" type="button" disabled>Export backup</button>
-        <button id="import" type="button" disabled>Import backup</button>
-        <input id="backup-file" type="file" accept=".json,application/json" hidden>
-      </div>
+      <span class="app-version">v1.7</span>
     </footer>
   </main>
 </body>

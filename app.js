@@ -7,7 +7,7 @@ const categoryCreate = document.querySelector("#category-create");
 const status = document.querySelector("#status");
 const search = document.querySelector("#search");
 const clearSearch = document.querySelector("#clear-search");
-const searchEmpty = document.querySelector("#search-empty");
+const searchStatus = document.querySelector("#search-status");
 const completedToggle = document.querySelector("#completed-toggle");
 const undoBar = document.querySelector("#undo-bar");
 const undoMessage = document.querySelector("#undo-message");
@@ -28,42 +28,90 @@ const openCategoryForms = new Set();
 const categoryNames = new Map();
 const categoryTaskDrafts = new Map();
 
+const searchFolds = new Map();
+
+function normalize(text) {
+  return text.toLocaleLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+}
+
 function filterTasks() {
-  const query = search.value.trim().toLocaleLowerCase();
-  function matches(row) {
+  const query = normalize(search.value.trim());
+  const words = query.split(/\s+/);
+  let count = 0;
+  let categories = 0;
+  function matches(row, terms) {
     const branch = row.querySelector(":scope > .task-branch");
     const children = branch?.firstElementChild;
-    const descendantMatches = children ? [...children.children].map(matches).some(Boolean) : false;
-    const titleMatches = row.dataset.title.toLocaleLowerCase().includes(query);
+    const descendantMatches = children ? [...children.children].map(child => matches(child, terms)).some(Boolean) : false;
+    const title = normalize(row.dataset.title);
+    const titleMatches = terms.every(word => title.includes(word));
+    if (query && titleMatches) count++;
     if (children) {
-      branch.hidden = !expanded.has(Number(row.dataset.id)) && !(query && descendantMatches);
-      row.querySelector(".task-fold").setAttribute("aria-expanded", String(!branch.hidden));
+      const id = Number(row.dataset.id);
+      const open = query ? searchFolds.get(id) ?? descendantMatches : expanded.has(id);
+      branch.hidden = !open;
+      row.querySelector(".task-fold").setAttribute("aria-expanded", String(open));
     }
     row.hidden = (!titleMatches && !descendantMatches) ||
       (!query && !showCompleted && row.dataset.done === "1");
     return !row.hidden;
   }
-  let hasMatch = false;
   for (const section of list.children) {
-    const rows = section.querySelector(".category-tasks").children;
-    const visible = [...rows].map(matches).some(Boolean);
-    section.hidden = Boolean(query) && !visible;
-    hasMatch ||= visible;
+    const rows = section.querySelector(".category-tasks");
+    const name = normalize(rows.getAttribute("aria-label"));
+    const terms = words.filter(word => !name.includes(word));
+    const visible = [...rows.children].map(row => matches(row, terms)).some(Boolean);
+    section.hidden = Boolean(query && terms.length && !visible);
+    if (!section.hidden) categories++;
   }
-  const count = list.querySelectorAll('li[data-done="1"]').length;
-  completedToggle.hidden = !count || Boolean(query);
-  completedToggle.textContent = showCompleted ? `Hide completed (${count})` : `Completed (${count})`;
+  const done = list.querySelectorAll('li[data-done="1"]').length;
+  completedToggle.hidden = !done || Boolean(query);
+  completedToggle.textContent = showCompleted ? `Hide completed (${done})` : `Show completed (${done})`;
   completedToggle.setAttribute("aria-expanded", String(showCompleted));
   clearSearch.hidden = search.value === "";
-  searchEmpty.hidden = !db || !query || hasMatch;
+  searchStatus.hidden = !db || !query;
+  searchStatus.textContent = !categories ? "No matches. Try fewer words." :
+    `${count} matching task${count === 1 ? "" : "s"} in ${categories} categor${categories === 1 ? "y" : "ies"} · Includes completed`;
+}
+
+function updateSearch() {
+  closeOpenRow?.();
+  searchFolds.clear();
+  filterTasks();
+}
+
+function resetSearch() {
+  if (!search.value) return;
+  search.value = "";
+  updateSearch();
 }
 
 clearSearch.onclick = () => {
-  search.value = "";
-  filterTasks();
+  resetSearch();
   search.focus();
 };
-search.oninput = filterTasks;
+search.oninput = () => {
+  const scrolled = search.parentElement.getBoundingClientRect().top <= 0;
+  updateSearch();
+  if (scrolled) search.parentElement.scrollIntoView({ block: "start" });
+};
+document.addEventListener("keydown", event => {
+  if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+  if (event.key === "/" && !event.target.matches("input, textarea, [contenteditable]")) {
+    event.preventDefault();
+    search.focus();
+    search.select();
+  } else if (event.target === search && event.key === "Escape") {
+    event.preventDefault();
+    if (search.value) clearSearch.click();
+    else search.blur();
+  } else if (event.target === search && event.key === "Enter") {
+    search.blur();
+  }
+});
+document.addEventListener("pointerdown", event => {
+  if (!event.target.closest(".actions-open > .task-surface")) closeOpenRow?.();
+});
 completedToggle.onclick = () => {
   showCompleted = !showCompleted;
   filterTasks();
@@ -94,7 +142,7 @@ function runTransaction(mode, operation) {
   });
 }
 
-function enableSwipe(row, content, options, actions, complete, remove) {
+function enableSwipe(row, content, options, actions, complete) {
   let start;
   let suppressClick = false;
 
@@ -123,11 +171,11 @@ function enableSwipe(row, content, options, actions, complete, remove) {
       options.focus();
     }
   });
-  const deleteThreshold = () => Math.max(112, content.offsetWidth * 0.6);
+  const toggleThreshold = () => Math.min(96, content.offsetWidth * 0.3);
 
   function clearDrag() {
     start = undefined;
-    content.classList.remove("dragging", "delete-armed");
+    content.classList.remove("dragging", "toggle-armed", "swiping-right");
     content.style.removeProperty("--drag-offset");
   }
 
@@ -143,13 +191,15 @@ function enableSwipe(row, content, options, actions, complete, remove) {
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     if (!start.dragging) {
-      if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      if (Math.abs(dy) >= 8 && Math.abs(dx) < Math.abs(dy) * 1.5) return clearDrag();
+      if (Math.abs(dx) < 8) return;
       start.dragging = true;
       content.classList.add("dragging");
     }
-    const armed = start.offset - dx >= deleteThreshold();
-    content.classList.toggle("delete-armed", armed);
-    const offset = Math.max(-content.offsetWidth, Math.min(24, dx - start.offset));
+    const armed = !start.offset && dx >= toggleThreshold();
+    content.classList.toggle("toggle-armed", armed);
+    content.classList.toggle("swiping-right", !start.offset && dx > 0);
+    const offset = Math.max(-actions.offsetWidth, Math.min(start.offset ? 0 : 112, dx - start.offset));
     content.style.setProperty("--drag-offset", offset + "px");
   });
 
@@ -159,21 +209,24 @@ function enableSwipe(row, content, options, actions, complete, remove) {
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     const wasDragging = start.dragging;
-    const shouldDelete = dx < 0 && start.offset - dx >= deleteThreshold();
+    const shouldToggle = !start.offset && dx >= toggleThreshold();
     clearDrag();
-    if (Math.abs(dx) < 32 || Math.abs(dx) < Math.abs(dy) * 1.5) {
+    if (!wasDragging || Math.abs(dx) < 32 || Math.abs(dx) < Math.abs(dy) * 1.5) {
       suppressClick = wasDragging;
       return;
     }
     suppressClick = true;
-    if (shouldDelete) {
-      reveal(true);
-      remove.click();
-    } else if (dx < 0) reveal(true);
+    if (dx < 0) reveal(true);
     else if (!actions.inert) close();
-    else if (row.dataset.done === "0") complete.click();
+    else if (shouldToggle) complete.click();
   });
   content.addEventListener("click", event => {
+    if (!suppressClick && !actions.inert && !options.contains(event.target)) {
+      close();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (!suppressClick || !event.detail) return;
     suppressClick = false;
     event.preventDefault();
@@ -507,6 +560,7 @@ function renderCategory(category, tasks, renderTask) {
   const taskForm = categoryForm("New task in " + name, categoryTaskDrafts.get(id) ?? "", "Add", async title => {
     categoryTaskDrafts.delete(id);
     if (await save(store => addCategoryTask(store, id, title))) {
+      resetSearch();
       list.querySelector(`[data-category="${id}"] .category-add input`)?.focus();
     } else {
       categoryTaskDrafts.set(id, title);
@@ -516,10 +570,12 @@ function renderCategory(category, tasks, renderTask) {
   taskForm.id = "add-to-category-" + id;
   taskForm.hidden = !openCategoryForms.has(id);
   taskForm.firstElementChild.oninput = event => categoryTaskDrafts.set(id, event.target.value);
+  addTask.textContent = taskForm.hidden ? "+" : "×";
   addTask.setAttribute("aria-controls", taskForm.id);
   addTask.setAttribute("aria-expanded", String(!taskForm.hidden));
   addTask.onclick = () => {
     taskForm.hidden = !taskForm.hidden;
+    addTask.textContent = taskForm.hidden ? "+" : "×";
     addTask.setAttribute("aria-expanded", String(!taskForm.hidden));
     if (taskForm.hidden) openCategoryForms.delete(id);
     else {
@@ -529,6 +585,8 @@ function renderCategory(category, tasks, renderTask) {
   };
   section.append(taskForm);
 
+  edit.textContent = categoryNames.has(id) ? (id ? "Cancel" : "Done") : (id ? "Edit" : "Sort");
+  edit.classList.add("category-edit");
   edit.setAttribute("aria-expanded", String(categoryNames.has(id)));
   edit.onclick = () => {
     if (saving) return;
@@ -555,7 +613,7 @@ function renderCategory(category, tasks, renderTask) {
   }
   if (!id) {
     edit.setAttribute("aria-label", "Reorder uncategorized tasks");
-    if (categoryNames.has(id)) edit.textContent = "✓";
+    edit.hidden = tasks.length < 2 && !categoryNames.has(id);
   }
 
   rows.className = "category-tasks";
@@ -585,6 +643,7 @@ function renderCategory(category, tasks, renderTask) {
 newCategory.onclick = () => {
   categoryCreate.hidden = !categoryCreate.hidden;
   newCategory.setAttribute("aria-expanded", String(!categoryCreate.hidden));
+  newCategory.textContent = categoryCreate.hidden ? "+ New category" : "Cancel";
   if (!categoryCreate.hidden) categoryCreate.querySelector("input").focus();
 };
 categoryCreate.onsubmit = async event => {
@@ -593,6 +652,8 @@ categoryCreate.onsubmit = async event => {
   const name = field.value.trim();
   if (name && await save((_, categories) => categories.add({ name }))) {
     field.value = "";
+    resetSearch();
+    newCategory.textContent = "+ New category";
     categoryCreate.hidden = true;
     newCategory.setAttribute("aria-expanded", "false");
     newCategory.focus();
@@ -651,7 +712,13 @@ async function render() {
 
     complete.onclick = () => changeTask("toggle", task.done ? "Task reopened." : "Task completed.", task.id);
     remove.onclick = () => changeTask("delete", children.length ? "Task and subtasks deleted." : "Task deleted.", task.parentId);
-    content.append(title);
+    const check = document.createElement("button");
+    check.className = "task-check";
+    check.type = "button";
+    check.setAttribute("aria-label", complete.textContent + " " + task.title);
+    check.onclick = complete.onclick;
+    surface.dataset.swipe = complete.textContent;
+    content.append(check, title);
     if (children.length) {
       const progress = document.createElement("span");
       progress.className = "task-progress";
@@ -661,7 +728,7 @@ async function render() {
     content.append(options);
     actions.append(complete, remove);
     surface.append(content, actions);
-    enableSwipe(row, content, options, actions, complete, remove);
+    enableSwipe(row, content, options, actions, complete);
     row.append(surface);
 
     if (depth < 2) {
@@ -671,14 +738,15 @@ async function render() {
       const editor = document.createElement("form");
       const input = document.createElement("input");
       const submit = document.createElement("button");
-      fold.className = "task-fold";
+      fold.className = children.length ? "task-fold" : "task-fold empty";
       fold.type = "button";
-      fold.setAttribute("aria-label", "Subtasks for " + task.title);
+      fold.setAttribute("aria-label", (children.length ? "Subtasks for " : "Add subtask to ") + task.title);
       branch.className = "task-branch";
       branch.id = "branch-" + task.id;
       fold.setAttribute("aria-controls", branch.id);
       fold.onclick = () => {
-        if (branch.hidden) expanded.add(task.id);
+        if (search.value.trim()) searchFolds.set(task.id, branch.hidden);
+        else if (branch.hidden) expanded.add(task.id);
         else expanded.delete(task.id);
         filterTasks();
         if (!branch.hidden && !children.length) input.focus();
@@ -693,10 +761,20 @@ async function render() {
       input.required = true;
       input.maxLength = 200;
       submit.textContent = "Add";
-      editor.onsubmit = event => {
+      editor.onsubmit = async event => {
         event.preventDefault();
         const value = input.value.trim();
-        if (value) save(store => updateTree(store, task.id, "add", value), task.id, ".subtask-form input");
+        if (!value) return;
+        const selector = ":scope > .task-branch > .subtask-form input";
+        const ancestors = [];
+        for (let item = row; item; item = item.parentElement.closest("li")) {
+          ancestors.push(Number(item.dataset.id));
+        }
+        if (await save(store => updateTree(store, task.id, "add", value))) {
+          ancestors.forEach(id => expanded.add(id));
+          resetSearch();
+          list.querySelector(`li[data-id="${task.id}"]`)?.querySelector(selector)?.focus();
+        }
       };
       editor.append(input, submit);
       branch.append(nested, editor);
@@ -754,7 +832,11 @@ form.onsubmit = async event => {
   const title = field.value.trim();
   if (!title || add.disabled || saving) return;
   const previous = field.value;
-  if (await save(store => addCategoryTask(store, 0, title)) && field.value === previous) field.value = "";
+  if (await save(store => addCategoryTask(store, 0, title)) && field.value === previous) {
+    field.value = "";
+    resetSearch();
+    field.focus();
+  }
 };
 
 async function start() {
