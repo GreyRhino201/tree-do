@@ -1,4 +1,4 @@
-const form = document.querySelector("form");
+const form = document.querySelector("#quick-add");
 const field = document.querySelector("#task");
 const add = form.querySelector("button");
 const list = document.querySelector("#tasks");
@@ -21,7 +21,7 @@ let showCompleted = false;
 let undoEntry;
 let undoTimer;
 let closeOpenRow;
-let db;
+let board;
 let saving = false;
 const expanded = new Set();
 const openCategoryForms = new Set();
@@ -98,7 +98,7 @@ function filterTasks() {
   completedToggle.setAttribute("aria-label", `${showCompleted ? "Hide" : "Show"} completed tasks (${done})`);
   completedToggle.setAttribute("aria-expanded", String(showCompleted));
   clearSearch.hidden = search.value === "";
-  searchStatus.hidden = !db || !query;
+  searchStatus.hidden = !board || !query;
   searchStatus.textContent = !categories ? "No matches. Try fewer words." :
     `${count} matching task${count === 1 ? "" : "s"} in ${categories} categor${categories === 1 ? "y" : "ies"} · Includes completed`;
 }
@@ -147,29 +147,9 @@ completedToggle.onclick = () => {
   filterTasks();
 };
 
-function openDatabase() {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open("tree-do", 2);
-    request.onupgradeneeded = event => {
-      if (event.oldVersion === 0) request.result.createObjectStore("tasks", { keyPath: "id", autoIncrement: true });
-      request.result.createObjectStore("categories", { keyPath: "id", autoIncrement: true });
-    };
-    request.onsuccess = () => {
-      request.result.onversionchange = () => request.result.close();
-      resolve(request.result);
-    };
-    request.onblocked = () => { status.textContent = "Close other Tree Do windows to update your task storage."; };
-    request.onerror = () => reject(request.error);
-  });
-}
-
-function runTransaction(mode, operation) {
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(["tasks", "categories"], mode);
-    const request = operation(transaction.objectStore("tasks"), transaction.objectStore("categories"));
-    transaction.oncomplete = () => resolve(request.result);
-    transaction.onabort = () => reject(transaction.error);
-  });
+function appendItem(items, item) {
+  const id = items.reduce((max, entry) => Math.max(max, entry.id), 0) + 1;
+  items.push({ id, ...item });
 }
 
 function enableSwipe(row, content, options, actions, complete) {
@@ -265,51 +245,26 @@ function enableSwipe(row, content, options, actions, complete) {
   return close;
 }
 
-function updateTree(store, id, action, title, undo) {
-  const request = store.getAll();
-  request.onsuccess = () => {
-    const tasks = request.result;
-    const byId = new Map(tasks.map(task => [task.id, task]));
-    const task = byId.get(id);
-    if (!task) return;
-    if (undo) undo.before = structuredClone(tasks);
-    const childrenOf = parent => tasks.filter(child => child.parentId === parent.id);
-    const setDone = (item, done) => {
-      if (item.done === done) return;
-      item.done = done;
-      store.put(item);
-    };
-    function changeBranch(item, done) {
-      for (const child of childrenOf(item)) changeBranch(child, done);
-      if (action === "delete") store.delete(item.id);
-      else setDone(item, done);
-    }
-
-    if (action === "add") {
-      store.add({ title, parentId: id, done: false });
-      setDone(task, false);
-    } else {
-      changeBranch(task, !task.done);
-    }
-
-    let child = task;
-    for (let parent = byId.get(child.parentId); parent; parent = byId.get(child.parentId)) {
-      const remaining = childrenOf(parent).filter(item => action !== "delete" || child !== task || item.id !== id);
-      if (remaining.length) setDone(parent, remaining.every(item => item.done));
-      child = parent;
-    }
-    if (undo) {
-      const after = store.getAll();
-      after.onsuccess = () => { undo.after = after.result; };
-    }
-  };
-  return request;
-}
-
-function replaceTasks(store, tasks) {
-  const request = store.clear();
-  for (const task of tasks) store.put(task);
-  return request;
+function updateTree(tasks, id, action, title) {
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  const task = byId.get(id);
+  if (!task) return;
+  const childrenOf = parent => tasks.filter(child => child.parentId === parent.id);
+  function changeBranch(item, done) {
+    for (const child of childrenOf(item)) changeBranch(child, done);
+    if (action === "delete") tasks.splice(tasks.indexOf(item), 1);
+    else item.done = done;
+  }
+  if (action === "add") {
+    appendItem(tasks, { title, parentId: id, done: false });
+    task.done = false;
+  } else {
+    changeBranch(task, !task.done);
+  }
+  for (let parent = byId.get(task.parentId); parent; parent = byId.get(parent.parentId)) {
+    const children = childrenOf(parent);
+    if (children.length) parent.done = children.every(item => item.done);
+  }
 }
 
 function dismissUndo() {
@@ -321,30 +276,10 @@ function dismissUndo() {
 undoButton.onclick = () => {
   const entry = undoEntry;
   if (!entry || saving) return;
-  let changed = false;
-  save(store => {
-    const current = store.getAll();
-    current.onsuccess = () => {
-      if (JSON.stringify(current.result) !== JSON.stringify(entry.after)) return;
-      replaceTasks(store, entry.before);
-      changed = true;
-    };
-    return current;
-  }).then(saved => {
-    if (saved) {
-      status.textContent = changed ? "Change undone." : "Tasks changed in another window. Undo is no longer available.";
-      search.focus();
-    }
+  save(tasks => tasks.splice(0, tasks.length, ...entry.before)).then(saved => {
+    if (saved) status.textContent = "Change undone.";
   });
 };
-
-function readState() {
-  return runTransaction("readonly", (tasks, categories) => {
-    const taskRequest = tasks.getAll();
-    const categoryRequest = categories.getAll();
-    return { get result() { return { tasks: taskRequest.result, categories: categoryRequest.result }; } };
-  });
-}
 
 function readBackup(text) {
   const data = JSON.parse(text);
@@ -395,12 +330,12 @@ backupToggle.onclick = () => {
 
 exportButton.onclick = async () => {
   try {
-    const state = await readState();
+    const state = board;
     const blob = new Blob([JSON.stringify({ version: 2, ...state }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "tree-do-backup.json";
+    link.download = "tree-do-" + currentList + "-backup.json";
     document.body.append(link);
     link.click();
     link.remove();
@@ -412,6 +347,7 @@ exportButton.onclick = async () => {
 
 importButton.onclick = () => backupFile.click();
 backupFile.onchange = async () => {
+  const sourceBoard = board;
   const file = backupFile.files[0];
   backupFile.value = "";
   if (!file) return;
@@ -422,23 +358,29 @@ backupFile.onchange = async () => {
     status.textContent = "This file is not a valid Tree Do backup.";
     return;
   }
-  if (!confirm(`Replace all tasks and categories on this device with this backup (${backup.tasks.length} tasks)?`)) return;
+  if (board !== sourceBoard) return;
+  const destination = currentList === "family" ? "the shared list for everyone in this family" : "your personal list";
+  if (!confirm(`Replace ${destination} with ${backup.tasks.length} tasks and ${backup.categories.length} categories?`)) return;
   if (await save((tasks, categories) => {
-    const request = replaceTasks(tasks, backup.tasks);
-    categories.clear();
-    for (const category of backup.categories) categories.put(category);
-    tasks.transaction.addEventListener("complete", () => {
-      openCategoryForms.clear();
-      categoryNames.clear();
-      categoryTaskDrafts.clear();
-      expanded.clear();
-      collapsedCategories.clear();
-      searchCategories.clear();
-      searchFolds.clear();
-    }, { once: true });
-    return request;
-  })) status.textContent = "Backup restored.";
+    tasks.splice(0, tasks.length, ...backup.tasks);
+    categories.splice(0, categories.length, ...backup.categories);
+  })) {
+    resetView();
+    render();
+    status.textContent = "Backup restored.";
+  }
 };
+
+function resetView() {
+  openCategoryForms.clear();
+  categoryNames.clear();
+  categoryTaskDrafts.clear();
+  expanded.clear();
+  collapsedCategories.clear();
+  searchCategories.clear();
+  searchFolds.clear();
+  dismissUndo();
+}
 
 function focusTaskEditor(input, editor) {
   const viewport = window.visualViewport;
@@ -501,12 +443,8 @@ function editTitle(task, label) {
     const title = input.value.trim();
     if (!title) return;
     if (title === task.title) return cancel.onclick();
-    await save(store => {
-      const request = store.get(task.id);
-      request.onsuccess = () => {
-        if (request.result) store.put({ ...request.result, title });
-      };
-      return request;
+    await save(tasks => {
+      tasks.find(item => item.id === task.id).title = title;
     }, task.id, ".task-title");
   };
   editor.append(input, submit, cancel);
@@ -524,23 +462,17 @@ function compareTasks(a, b) {
     (a.position ?? a.id) - (b.position ?? b.id) || a.id - b.id;
 }
 
-function moveTask(store, categoryId, taskId, direction) {
-  const request = store.getAll();
-  request.onsuccess = () => {
-    const tasks = request.result.filter(task => inCategory(task, categoryId)).sort(compareTasks);
-    const index = tasks.findIndex(task => task.id === taskId);
-    const target = tasks[index + direction];
-    if (index < 0 || !target || target.done !== tasks[index].done) return;
-    [tasks[index], tasks[index + direction]] = [target, tasks[index]];
-    tasks.forEach((task, position) => {
-      if (task.position !== position) store.put({ ...task, position });
-    });
-  };
-  return request;
+function moveTask(items, categoryId, taskId, direction) {
+  const tasks = items.filter(task => inCategory(task, categoryId)).sort(compareTasks);
+  const index = tasks.findIndex(task => task.id === taskId);
+  const target = tasks[index + direction];
+  if (index < 0 || !target || target.done !== tasks[index].done) return;
+  [tasks[index], tasks[index + direction]] = [target, tasks[index]];
+  tasks.forEach((task, position) => { task.position = position; });
 }
 
-function addCategoryTask(store, categoryId, title) {
-  return store.add(categoryId ? { title, done: false, categoryId } : { title, done: false });
+function addCategoryTask(tasks, categoryId, title) {
+  appendItem(tasks, categoryId ? { title, done: false, categoryId } : { title, done: false });
 }
 
 function categoryForm(label, value, actionText, submit) {
@@ -652,7 +584,7 @@ function renderCategory(category, tasks, renderTask) {
   if (categoryNames.has(id) && id) {
     const rename = categoryForm("Category name", categoryNames.get(id), "Save", async name => {
       categoryNames.delete(id);
-      if (await save((_, categories) => categories.put({ id, name }))) {
+      if (await save((_, categories) => { categories.find(item => item.id === id).name = name; })) {
         list.querySelector(`[data-category="${id}"] .category-edit`)?.focus();
       } else {
         categoryNames.set(id, name);
@@ -701,7 +633,7 @@ categoryCreate.onsubmit = async event => {
   event.preventDefault();
   const field = categoryCreate.querySelector("input");
   const name = field.value.trim();
-  if (name && await save((_, categories) => categories.add({ name }))) {
+  if (name && await save((_, categories) => appendItem(categories, { name }))) {
     field.value = "";
     resetSearch();
     newCategory.textContent = "+ New category";
@@ -710,8 +642,8 @@ categoryCreate.onsubmit = async event => {
   }
 };
 
-async function render() {
-  const { tasks, categories } = await readState();
+function render() {
+  const { tasks, categories } = board;
   closeOpenRow?.();
   const byParent = new Map();
   for (const task of tasks) {
@@ -757,7 +689,7 @@ async function render() {
     const children = byParent.get(task.id) ?? [];
     function changeTask(action, message, focusId) {
       const undo = { message };
-      return save(store => updateTree(store, task.id, action, undefined, undo), focusId, ".task-options", undo);
+      return save(store => updateTree(store, task.id, action), focusId, ".task-options", undo);
     }
 
     complete.onclick = () => changeTask("toggle", task.done ? "Task reopened." : "Task completed.", task.id);
@@ -852,30 +784,33 @@ async function render() {
 }
 
 async function save(operation, focusId, selector = ".task-options", undo) {
-  if (saving) return false;
+  if (saving || loading || !board) return false;
   saving = true;
   try {
-    await runTransaction("readwrite", operation);
+    const next = structuredClone(board);
+    operation(next.tasks, next.categories);
+    if (undo) undo.before = board.tasks;
+    await saveBoard(next);
     status.textContent = "";
     dismissUndo();
-    if (undo?.after) {
+    if (undo) {
       undoEntry = undo;
       undoMessage.textContent = undo.message;
       undoBar.hidden = false;
       undoTimer = setTimeout(dismissUndo, 10000);
     }
-    await render();
+    render();
     if (focusId != null) {
       const target = list.querySelector(`li[data-id="${focusId}"] ${selector}`);
       if (target && !target.disabled && !target.closest("[hidden]")) target.focus();
-      else if (undo?.after) undoButton.focus();
+      else if (undo) undoButton.focus();
       else if (target?.disabled) target.closest(".task-order")?.querySelector("button:not(:disabled)")?.focus();
-    } else if (undo?.after) {
+    } else if (undo) {
       undoButton.focus();
     }
     return true;
-  } catch {
-    status.textContent = "Could not update the task list. Try again.";
+  } catch (error) {
+    showFailure(error);
     return false;
   } finally {
     saving = false;
@@ -896,20 +831,6 @@ form.onsubmit = async event => {
   }
 };
 
-async function start() {
-  try {
-    db = await openDatabase();
-    await render();
-    add.disabled = false;
-    exportButton.disabled = false;
-    importButton.disabled = false;
-    newCategory.disabled = false;
-  } catch {
-    status.textContent = "Could not open local storage. Reload to try again.";
-  }
-}
-
-start();
 if ("serviceWorker" in navigator) {
   const updateNotice = document.querySelector("#update-notice");
   const hadController = Boolean(navigator.serviceWorker.controller);

@@ -184,3 +184,21 @@ main { padding-bottom: 5rem; }
 @media (prefers-reduced-motion: no-preference) {
   .category-fold::before, .task-fold::before { transition: transform 140ms ease-out; }
 }
+
+#account, #setup { max-width: 26rem; margin: 2rem auto; }
+#account h2, #setup h2 { font-size: 1.15rem; }
+#account form, #setup form, #family form { margin-top: 1rem; }
+#account input, #family input, #setup input {
+  flex: 1; min-width: 0; padding: .45rem .6rem; border: 1px solid #718a7a; border-radius: .5rem;
+}
+#lists { display: flex; gap: .25rem; padding: .2rem; background: #d7e4d7; border-radius: .65rem; }
+#lists button { flex: 1; background: transparent; color: #23523f; }
+#lists [aria-pressed=true] { background: white; font-weight: 650; }
+#list-title { font-size: 1.3rem; overflow-wrap: anywhere; }
+#family { font-size: .85rem; }
+#family summary { cursor: pointer; padding: .65rem .25rem; color: #23523f; }
+#family[open] { background: white; padding: 0 .75rem .75rem; border-radius: .5rem; }
+#family span { flex: 1; overflow-wrap: anywhere; }
+#invitations { display: grid; gap: .5rem; }
+#connection:empty { display: none; }
+#connection { font-size: .9rem; overflow-wrap: anywhere; }

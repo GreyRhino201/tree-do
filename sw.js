@@ -1,5 +1,5 @@
-const cacheName = "tree-do-shell-v20";
-const shell = ["./", "./index.html", "./style.css", "./app.js", "./manifest.webmanifest",
+const cacheName = "tree-do-shell-v21";
+const shell = ["./", "./index.html", "./style.css", "./app.js", "./family.js", "./vendor/auth.js", "./manifest.webmanifest",
   "./icon-180.png", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {

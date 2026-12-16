@@ -8,55 +8,110 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-180.png">
   <link rel="stylesheet" href="./style.css">
+  <script src="./vendor/auth.js" defer></script>
   <script src="./app.js" defer></script>
+  <script src="./family.js" defer></script>
 </head>
 <body>
   <main>
-    <header>
+    <section id="account">
       <h1>Tree Do</h1>
-      <button id="new-category" class="quiet-button" type="button" aria-expanded="false" aria-controls="category-create" disabled>+ New category</button>
-      <button id="backup-toggle" type="button" aria-expanded="false" aria-controls="backup-actions">Backups</button>
-    </header>
-    <div id="backup-actions" class="row" hidden>
-      <button id="export" type="button" disabled>Export backup</button>
-      <button id="import" type="button" disabled>Import backup</button>
-      <input id="backup-file" type="file" accept=".json,application/json" hidden>
-    </div>
-    <form id="quick-add">
-      <div class="row">
-        <input id="task" required maxlength="200" placeholder="New task" aria-label="New task">
-        <button disabled>Add</button>
-      </div>
-    </form>
-    <form id="category-create" class="row category-form" hidden>
-      <input type="text" aria-label="Category name" placeholder="Category name" maxlength="80" required>
-      <button>Create</button>
-    </form>
-    <p id="status" role="status"></p>
-    <p id="update-notice" hidden>
-      A new version is ready. Finish any edits before reloading.
-      <button id="reload-app" type="button">Reload</button>
-    </p>
-    <div class="row task-search" role="search">
-      <div class="search-field">
-        <input id="search" type="search" aria-label="Search tasks and categories" placeholder="Search tasks and categories" enterkeyhint="search">
-        <button id="clear-search" type="button" aria-label="Clear search" hidden>×</button>
-      </div>
-      <button id="completed-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="tasks" hidden></button>
-    </div>
-    <p id="search-status" role="status" hidden>No matching tasks.</p>
-    <div id="tasks" aria-label="Tasks"></div>
-    <div id="undo-bar" hidden>
-      <span id="undo-message" role="status"></span>
-      <button id="undo" type="button">Undo</button>
-    </div>
-    <details class="tips">
-      <summary>Task shortcuts</summary>
-      <p>Swipe right to complete or reopen. Swipe left or tap ⋯ for actions. Tap a title to edit it. Use + beside a task to add a subtask.</p>
-      <p>Press / to search and Escape to clear. Search includes completed tasks.</p>
+      <form id="login" hidden>
+        <h2>Sign in to your lists</h2>
+        <label for="email">Your email</label>
+        <div class="row">
+          <input id="email" type="email" autocomplete="email" required placeholder="you@example.com">
+          <button>Send sign-in email</button>
+        </div>
+      </form>
+      <form id="verify" hidden>
+        <label for="code">Open the link in your email or enter the code if shown.</label>
+        <div class="row">
+          <input id="code" inputmode="numeric" autocomplete="one-time-code" required placeholder="Email code">
+          <button>Sign in</button>
+        </div>
+      </form>
+    </section>
+    <nav id="lists" aria-label="Task lists" hidden>
+      <button id="personal-list" type="button">Personal</button>
+      <button id="family-list" type="button">Family</button>
+    </nav>
+    <section id="setup" hidden>
+      <h2>Choose your family</h2>
+      <div id="invitations"></div>
+      <p>Joining someone? Ask the family owner to add your email, then check for invitations.</p>
+      <button id="refresh-invites" type="button">Check invitations</button>
+      <form id="create-family">
+        <label for="family-name">Or start a new family list</label>
+        <div class="row">
+          <input id="family-name" required maxlength="80" placeholder="Family name">
+          <button>Create family</button>
+        </div>
+      </form>
+    </section>
+    <details id="family" hidden>
+      <summary id="family-title">Account</summary>
+      <div class="row"><span id="identity"></span><button id="logout" type="button">Sign out</button></div>
+      <form id="invite" hidden>
+        <label for="invite-email">Invite a family member</label>
+        <div class="row">
+          <input id="invite-email" type="email" required maxlength="254" placeholder="Their email">
+          <button>Invite</button>
+        </div>
+        <p>Share this app’s address with them. They have seven days to sign in and accept. No invitation email is sent.</p>
+        <button type="button" class="quiet-button" id="copy-url">Copy app link</button>
+      </form>
+      <div id="people"></div>
     </details>
+    <p id="connection" role="status">Connecting…</p>
+    <button id="retry" hidden type="button">Refresh list</button>
+    <div id="workspace" hidden>
+      <header>
+        <h1 id="list-title">Personal</h1>
+        <button id="new-category" class="quiet-button" type="button" aria-expanded="false" aria-controls="category-create" disabled>+ New category</button>
+        <button id="backup-toggle" type="button" aria-expanded="false" aria-controls="backup-actions">Backups</button>
+      </header>
+      <div id="backup-actions" class="row" hidden>
+        <button id="export" type="button" disabled>Export backup</button>
+        <button id="import" type="button" disabled>Import backup</button>
+        <input id="backup-file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <form id="quick-add">
+        <div class="row">
+          <input id="task" required maxlength="200" placeholder="New task" aria-label="New task">
+          <button disabled>Add</button>
+        </div>
+      </form>
+      <form id="category-create" class="row category-form" hidden>
+        <input type="text" aria-label="Category name" placeholder="Category name" maxlength="80" required>
+        <button>Create</button>
+      </form>
+      <p id="status" role="status"></p>
+      <p id="update-notice" hidden>
+        A new version is ready. Finish any edits before reloading.
+        <button id="reload-app" type="button">Reload</button>
+      </p>
+      <div class="row task-search" role="search">
+        <div class="search-field">
+          <input id="search" type="search" aria-label="Search tasks and categories" placeholder="Search tasks and categories" enterkeyhint="search">
+          <button id="clear-search" type="button" aria-label="Clear search" hidden>×</button>
+        </div>
+        <button id="completed-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="tasks" hidden></button>
+      </div>
+      <p id="search-status" role="status" hidden>No matching tasks.</p>
+      <div id="tasks" aria-label="Tasks"></div>
+      <div id="undo-bar" hidden>
+        <span id="undo-message" role="status"></span>
+        <button id="undo" type="button">Undo</button>
+      </div>
+      <details class="tips">
+        <summary>Task shortcuts</summary>
+        <p>Swipe right to complete or reopen. Swipe left or tap ⋯ for actions. Tap a title to edit it. Use + beside a task to add a subtask.</p>
+        <p>Press / to search and Escape to clear. Search includes completed tasks.</p>
+      </details>
+    </div>
     <footer class="app-footer">
-      <span class="app-version">v1.8</span>
+      <span class="app-version">v1.9</span>
     </footer>
   </main>
 </body>
