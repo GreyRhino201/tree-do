@@ -10,6 +10,7 @@ const auth = new TreeAuth.AuthClient({
 const byId = id => document.getElementById(id);
 const appUrl = new URL("./", location.href).href;
 const notice = byId("connection");
+const loadStatus = byId("load-status");
 let currentList = "personal";
 let userId;
 let familyId;
@@ -123,7 +124,7 @@ async function loadList(scope, params = {}, background = false) {
   if (!background) {
     loading = true;
     byId("workspace").inert = true;
-    notice.textContent = "Connecting…";
+    loadStatus.hidden = false;
   }
   try {
     const data = await rpc(scope, params);
@@ -176,6 +177,7 @@ async function loadList(scope, params = {}, background = false) {
   } finally {
     if (!background) {
       loading = false;
+      loadStatus.hidden = true;
       byId("workspace").inert = false;
     }
   }
@@ -311,6 +313,7 @@ auth.onAuthStateChange((event, session) => {
     }
   }
   userId = session?.user.id;
+  loadStatus.hidden = !userId;
   byId("account").hidden = Boolean(userId);
   byId("login").hidden = Boolean(userId);
   byId("lists").hidden = !userId || settingsOpen;

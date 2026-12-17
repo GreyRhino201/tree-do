@@ -223,9 +223,74 @@ main:has(#workspace:not([hidden]) #list-view:not([hidden])) {
 #account input, #family input, #setup input {
   flex: 1; min-width: 0; padding: .45rem .6rem; border: 1px solid #718a7a; border-radius: .5rem;
 }
-#lists { display: flex; gap: .25rem; padding: .2rem; background: #d7e4d7; border-radius: .65rem; }
-#lists button { flex: 1; background: transparent; color: #23523f; }
-#lists [aria-pressed=true] { background: white; font-weight: 650; }
+main { position: relative; }
+#lists {
+  display: flex;
+  align-items: center;
+  gap: clamp(.5rem, 4vw, 1.5rem);
+  border-bottom: 1px solid #c5d5c7;
+}
+#lists button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 44px;
+  padding: 0 .25rem;
+  color: #53695d;
+  background: transparent;
+  font-weight: 600;
+  letter-spacing: -.015em;
+}
+#lists svg {
+  width: 1.25rem;
+  height: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#lists [aria-pressed]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 3px;
+  border-radius: 3px;
+  background: currentColor;
+  transform: scaleX(0);
+}
+#lists [aria-pressed=true] { color: #174e37; }
+#lists [aria-pressed=true]::after { transform: scaleX(1); }
+#lists #settings-toggle { margin-left: auto; flex: 0 0 44px; }
+#settings-toggle svg { width: 1.4rem; height: 1.4rem; }
+#lists button:active { background: #d7e4d7; }
+@media (hover: hover) {
+  #lists button:hover { color: #174e37; background: #dfe9df; }
+}
+#load-status {
+  position: absolute;
+  top: 14px;
+  right: 3rem;
+  width: 16px;
+  height: 16px;
+  border: 2px solid #bdd0c2;
+  border-top-color: #23523f;
+  border-radius: 50%;
+  pointer-events: none;
+}
+#load-status span { position: absolute; clip-path: inset(50%); white-space: nowrap; }
+#lists[hidden] + #load-status { right: 5rem; top: 1.4rem; z-index: 4; }
+@keyframes loading-spin { to { transform: rotate(1turn); } }
+@keyframes loading-show { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) {
+  #lists [aria-pressed]::after { transition: transform 150ms ease; }
+  #load-status { animation: loading-spin .8s linear infinite, loading-show .12s .18s backwards; }
+}
+@media (max-width: 21rem) {
+  #lists button { padding: 0; gap: .25rem; }
+}
 #list-title { font-size: 1.3rem; overflow-wrap: anywhere; }
 #family { font-size: .85rem; }
 #family span { flex: 1; overflow-wrap: anywhere; }
@@ -325,7 +390,6 @@ main:has(#workspace:not([hidden]) #list-view:not([hidden])) {
 #agenda li[data-done="1"] .task-check::before { content: "✓"; background: #23523f; border-color: #23523f; }
 #undo-message { overflow-wrap: anywhere; }
 
-#lists #settings-toggle { display: grid; place-items: center; flex: 0 0 44px; padding: 0; }
 #settings-page { font-size: .9rem; }
 #settings-page header { position: sticky; top: 0; background: #eaf0e8; padding-block: .6rem; z-index: 3; }
 #settings-page section, #settings-page .tips {
