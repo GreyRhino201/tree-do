@@ -133,7 +133,12 @@ body:has(#task-dialog[open]) { overflow: hidden; }
 #task-dialog header { justify-content: space-between; }
 #task-dialog h2 { font-size: 1.15rem; margin: 0; }
 #task-close { font-size: 1.5rem; width: 44px; height: 44px; margin-right: -.5rem; }
-.title-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: .55rem; }
+.title-editor {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) minmax(0, 9fr);
+  row-gap: .55rem;
+}
+.title-editor > * { grid-column: 1 / -1; }
 .title-editor small { overflow-wrap: anywhere; color: #435c50; }
 .title-editor [role=alert]:empty { display: none; }
 .title-editor [role=alert] { color: #963326; font-size: .9rem; }
@@ -243,23 +248,29 @@ main:has(#workspace:not([hidden]) #list-view:not([hidden])) {
 #mine .member-icon { width: 1.85rem; height: 1.85rem; margin: 0; border-radius: .45rem; font-size: .9rem; }
 #mine[aria-pressed=true] .member-icon { box-shadow: 0 0 0 2px white, 0 0 0 4px #23523f; }
 .due-panel, .task-category {
-  flex: 1 0 100%;
-  min-width: 0;
   font-size: .85rem;
-  --field-size: min(68%, 14rem);
   --field-height: 2.375rem;
 }
-.due-panel, .schedule-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; }
-.schedule-fields:empty { display: none; }
-.due-panel label, .assignment-row, .task-category {
+/* Share the widest label, then split the remaining space 10% gap / 90% control. */
+.due-panel, .schedule-fields, .clearable, .due-panel label, .assignment-row, .task-category {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--field-size);
+  grid-column: 1 / -1;
+  grid-template-columns: 5em minmax(0, 1fr) minmax(0, 9fr);
+  grid-template-columns: subgrid;
   align-items: center;
-  column-gap: .3rem;
+  row-gap: .35rem;
+  min-width: 0;
 }
-.due-panel input, .due-panel select, .task-category select {
+.due-panel input, .due-panel select, .task-category select, .member-choices {
+  grid-area: 1 / 3;
   min-width: 0;
   width: 100%;
+}
+.due-panel input, .due-panel select, .task-category select {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  max-width: 100%;
   height: var(--field-height);
   min-height: 0;
   padding: .25rem .4rem;
@@ -268,6 +279,10 @@ main:has(#workspace:not([hidden]) #list-view:not([hidden])) {
   background: white;
   border: 1px solid #718a7a;
   border-radius: .45rem;
+}
+.due-panel select, .task-category select {
+  padding-right: 1.8rem;
+  background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%2323523f' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") right .4rem center / 1rem no-repeat;
 }
 .clearable, .interval { position: relative; }
 .clearable:has(.clear-field:not([hidden])) input { padding-right: 2.1rem; }
