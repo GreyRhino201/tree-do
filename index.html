@@ -7,6 +7,7 @@
   <title>Tree Do</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="apple-touch-icon" href="./icon-180.png">
+  <script src="./theme.js"></script>
   <link rel="stylesheet" href="./style.css">
   <script src="./vendor/auth.js" defer></script>
   <script src="./app.js" defer></script>
@@ -118,65 +119,89 @@
       </div>
     </div>
     <section id="settings-page" hidden>
-      <header><h1>Settings</h1><button id="settings-back" type="button">Done</button></header>
-      <div class="row"><span id="identity"></span><button id="logout" type="button">Sign out</button></div>
-      <section id="notifications">
-        <h2>Notifications</h2>
-        <p id="push-info" role="status">Reminders are optional on each device.</p>
-        <form id="push-options">
-          <label><input type="checkbox" name="reminders" checked> Task reminders</label>
-          <label><input type="checkbox" name="assignments" checked> New assignments</label>
-          <label><input type="checkbox" name="digest"> Daily summary of due and overdue tasks</label>
-          <label>Summary time <input type="time" name="summary" value="08:00"></label>
-          <p>Times use this device’s time zone. Unassigned family reminders go to everyone who enables them. Task names can appear on the lock screen.</p>
-          <div class="row"><button id="push-enable">Enable notifications</button>
-            <button type="button" id="push-off" hidden>Turn off</button>
-            <button type="button" id="push-test" hidden>Test</button></div>
-        </form>
+      <header>
+        <button id="settings-back" type="button" aria-label="Back to tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h1>Settings</h1>
+      </header>
+      <section id="appearance" aria-labelledby="appearance-heading">
+        <h2 id="appearance-heading">Appearance <span id="theme-name" role="status"></span></h2>
+        <h3 id="light-heading">Light</h3>
+        <div class="palette" id="palette-light" role="group" aria-labelledby="light-heading"></div>
+        <h3 id="dark-heading">Dark</h3>
+        <div class="palette" id="palette-dark" role="group" aria-labelledby="dark-heading"></div>
       </section>
-      <section id="setup" hidden>
-        <h2>Choose your family</h2>
-        <div id="invitations"></div>
-        <p>Joining someone? Ask the family owner to add your email, then check for invitations.</p>
-        <button id="refresh-invites" type="button">Check invitations</button>
-        <form id="create-family">
-          <label for="family-name">Or start a new family list</label>
-          <div class="row">
-            <input id="family-name" required maxlength="80" placeholder="Family name">
-            <button>Create family</button>
-          </div>
-        </form>
-      </section>
-      <section id="family" hidden>
-        <h2 id="family-title">Family</h2>
-        <div id="icons"></div>
-        <form id="invite" hidden>
-          <label for="invite-email">Invite a family member</label>
-          <div class="row">
-            <input id="invite-email" type="email" required maxlength="254" placeholder="Their email">
-            <button>Invite</button>
-          </div>
-          <p>Share this app’s address with them. They have seven days to sign in and accept. No invitation email is sent.</p>
-          <button type="button" class="quiet-button" id="copy-url">Copy app link</button>
-        </form>
-        <div id="people"></div>
-      </section>
-      <section id="backup-section">
-        <button id="backup-toggle" type="button" aria-expanded="false" aria-controls="backup-actions">Backups</button>
-        <div id="backup-actions" class="row" hidden>
-          <button id="export" type="button" disabled>Export backup</button>
-          <button id="import" type="button" disabled>Import backup</button>
-          <input id="backup-file" type="file" accept=".json,application/json" hidden>
+      <div class="settings-group">
+        <button class="settings-toggle" id="family-panel-toggle" type="button" aria-expanded="false" aria-controls="family-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 4a3.75 3.75 0 0 1 0 7.25M18 14a5 5 0 0 1 4 5v1M13 7.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0"/></svg>Family
+        </button>
+        <div id="family-panel" hidden>
+          <p id="family-loading">Loading family…</p>
+          <section id="setup" hidden>
+            <h2>Choose your family</h2>
+            <div id="invitations"></div>
+            <p>Joining someone? Ask the family owner to add your email, then check for invitations.</p>
+            <button id="refresh-invites" type="button">Check invitations</button>
+            <form id="create-family">
+              <label for="family-name">Or start a new family list</label>
+              <div class="row">
+                <input id="family-name" required maxlength="80" placeholder="Family name">
+                <button>Create family</button>
+              </div>
+            </form>
+          </section>
+          <section id="family" hidden>
+            <h2 id="family-title">Family</h2>
+            <div id="icons"></div>
+            <form id="invite" hidden>
+              <label for="invite-email">Invite a family member</label>
+              <div class="row">
+                <input id="invite-email" type="email" required maxlength="254" placeholder="Their email">
+                <button>Invite</button>
+              </div>
+              <p>Share this app’s address with them. They have seven days to sign in and accept. No invitation email is sent.</p>
+              <button type="button" class="quiet-button" id="copy-url">Copy app link</button>
+            </form>
+            <div id="people"></div>
+          </section>
         </div>
-      </section>
-      <details class="tips">
-        <summary>Task shortcuts</summary>
-        <p>Tap + to add a task. You can assign a family member or set a due date, repeat schedule and reminder. Tap a task to change them. Completing a repeating task advances it to its next upcoming date.</p>
-        <p>Swipe right to complete or reopen. Swipe left or tap ⋯ for actions. Tap a title to edit its name, due date or category. Moving a task moves its subtasks too. Use + beside a task to add a subtask.</p>
-        <p>Press / to search and Escape to clear. Search includes completed tasks.</p>
-      </details>
+        <button class="settings-toggle" id="notifications-toggle" type="button" aria-expanded="false" aria-controls="notifications">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 3 4 0"/></svg>Notifications
+        </button>
+        <section id="notifications" hidden>
+          <p id="push-info" role="status">Reminders are optional on each device.</p>
+          <form id="push-options">
+            <label><input type="checkbox" name="reminders" checked> Task reminders</label>
+            <label><input type="checkbox" name="assignments" checked> New assignments</label>
+            <label><input type="checkbox" name="digest"> Daily summary</label>
+            <label>Summary time <input type="time" name="summary" value="08:00"></label>
+            <p>The summary includes due and overdue tasks. Times use this device’s time zone. Unassigned family reminders go to everyone who enables them. Task names can appear on the lock screen.</p>
+            <div class="row"><button id="push-enable">Enable notifications</button>
+              <button type="button" id="push-off" hidden>Turn off</button>
+              <button type="button" id="push-test" hidden>Test</button></div>
+          </form>
+        </section>
+        <section id="backup-section">
+          <button class="settings-toggle" id="backup-toggle" type="button" aria-expanded="false" aria-controls="backup-actions">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v5H3zM5 9v11h14V9M10 13h4"/></svg><span id="backup-label">Backups</span>
+          </button>
+          <div id="backup-actions" class="row" hidden>
+            <button id="export" type="button" disabled>Export backup</button>
+            <button id="import" type="button" disabled>Import backup</button>
+            <input id="backup-file" type="file" accept=".json,application/json" hidden>
+          </div>
+        </section>
+        <button class="settings-toggle" id="shortcuts-toggle" type="button" aria-expanded="false" aria-controls="shortcuts">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l2 2 3-4M12 6h9M4 12l2 2 3-4M12 13h9M4 19l2 2 3-4M12 20h9"/></svg>Task shortcuts
+        </button>
+        <section class="tips" id="shortcuts" hidden>
+          <p>Tap + to add a task. You can assign a family member or set a due date, repeat schedule and reminder. Tap a task to change them. Completing a repeating task advances it to its next upcoming date.</p>
+          <p>Swipe right to complete or reopen. Swipe left or tap ⋯ for actions. Tap a title to edit its name, due date or category. Moving a task moves its subtasks too. Use + beside a task to add a subtask.</p>
+          <p>Press / to search and Escape to clear. Search includes completed tasks.</p>
+        </section>
+      </div>
+      <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.15</span>
+        <span class="app-version">v1.16</span>
       </footer>
     </section>
   </main>

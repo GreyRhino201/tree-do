@@ -91,6 +91,7 @@ function actionButton(label, callback) {
 }
 
 function displayFamily(data) {
+  byId("family-loading").hidden = true;
   byId("invite").hidden = !data.owner;
   byId("family").hidden = false;
   byId("setup").hidden = true;
@@ -393,6 +394,7 @@ function iconEditor(person, owner, target) {
 }
 
 function displaySetup(data) {
+  byId("family-loading").hidden = true;
   byId("family").hidden = true;
   byId("setup").hidden = false;
   const invites = byId("invitations");
@@ -409,17 +411,26 @@ async function openSettings(existing) {
   byId("lists").hidden = byId("workspace").hidden = true;
   byId("settings-page").hidden = false;
   byId("backup-section").hidden = !board;
-  byId("backup-toggle").textContent = currentList === "family" ? "Family backups" : "Personal backups";
+  byId("backup-label").textContent = currentList === "family" ? "Family backups" : "Personal backups";
   byId("family").hidden = byId("setup").hidden = true;
-  byId("settings-back").focus();
+  byId("family-loading").hidden = false;
+  byId("family-loading").textContent = "Loading family…";
+  for (const toggle of document.querySelectorAll(".settings-toggle")) {
+    const panel = byId(toggle.getAttribute("aria-controls"));
+    setPanel(panel, toggle, Boolean(existing && panel.id === "family-panel"));
+  }
+  byId("settings-back").focus({ preventScroll: true });
   if (window.scrollY) window.scrollTo(0, 0);
   loadPushSettings();
   try {
     const data = existing || await rpc("family");
     if (!settingsOpen || request !== settingsRequest) return;
+    byId("family-loading").hidden = true;
     if (data.id) displayFamily(data);
     else displaySetup(data);
-  } catch (error) { showFailure(error); }
+  } catch (error) {
+    if (settingsOpen && request === settingsRequest) byId("family-loading").textContent = error.message;
+  }
 }
 
 function closeSettings() {

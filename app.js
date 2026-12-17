@@ -391,9 +391,10 @@ function readBackup(text) {
   return { tasks: [...byId.values()], categories: [...categories.values()] };
 }
 
-backupToggle.onclick = () => {
-  setPanel(backupActions, backupToggle, backupToggle.getAttribute("aria-expanded") !== "true", true);
-};
+for (const toggle of document.querySelectorAll(".settings-toggle")) {
+  const panel = document.getElementById(toggle.getAttribute("aria-controls"));
+  toggle.onclick = () => setPanel(panel, toggle, toggle.getAttribute("aria-expanded") !== "true", true);
+}
 
 exportButton.onclick = async () => {
   try {
