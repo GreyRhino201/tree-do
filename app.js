@@ -1,6 +1,5 @@
-const form = document.querySelector("#quick-add");
-const field = document.querySelector("#task");
-const add = form.querySelector("button");
+const add = document.querySelector("#new-task");
+const taskDialog = document.querySelector("#task-dialog");
 const list = document.querySelector("#tasks");
 const newCategory = document.querySelector("#new-category");
 const categoryCreate = document.querySelector("#category-create");
@@ -26,9 +25,7 @@ let members = [];
 let mineOnly = false;
 let saving = false;
 const expanded = new Set();
-const openCategoryForms = new Set();
 const categoryNames = new Map();
-const categoryTaskDrafts = new Map();
 
 const searchFolds = new Map();
 const collapsedCategories = new Set();
@@ -78,7 +75,8 @@ function filterTasks() {
     if (children) {
       const id = Number(row.dataset.id);
       const open = query || mineOnly ? searchFolds.get(id) ?? descendantMatches : expanded.has(id);
-      setPanel(branch, row.querySelector(".task-fold"), open);
+      if (children.childElementCount) setPanel(branch, row.querySelector(".task-fold"), open);
+      else branch.hidden = true;
     }
     row.hidden = (!titleMatches && !descendantMatches) ||
       (!query && !showCompleted && row.dataset.done === "1");
@@ -120,7 +118,6 @@ function resetSearch() {
 
 clearSearch.onclick = () => {
   resetSearch();
-  search.focus();
 };
 search.oninput = () => {
   const scrolled = search.closest(".task-search").getBoundingClientRect().top <= 0;
@@ -128,13 +125,12 @@ search.oninput = () => {
   if (scrolled) search.closest(".task-search").scrollIntoView({ block: "start" });
 };
 document.addEventListener("keydown", event => {
-  if (!document.querySelector("#settings-page").hidden) return;
+  if (taskDialog.open || !document.querySelector("#settings-page").hidden) return;
   if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key === "/" && !event.target.matches("input, textarea, [contenteditable]")) {
     event.preventDefault();
     if (!calendar.hidden) showCalendar(false);
     search.focus();
-    search.select();
   } else if (event.target === search && event.key === "Escape") {
     event.preventDefault();
     if (search.value) clearSearch.click();
@@ -450,9 +446,7 @@ backupFile.onchange = async () => {
 };
 
 function resetView() {
-  openCategoryForms.clear();
   categoryNames.clear();
-  categoryTaskDrafts.clear();
   expanded.clear();
   collapsedCategories.clear();
   searchCategories.clear();
@@ -460,54 +454,47 @@ function resetView() {
   dismissUndo();
 }
 
-function focusTaskEditor(input, editor) {
-  const viewport = window.visualViewport;
-  let frame;
-
-  function positionEditor() {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      if (document.activeElement !== input) return;
-      const visibleTop = viewport?.offsetTop ?? 0;
-      const visibleHeight = viewport?.height ?? window.innerHeight;
-      const targetTop = visibleTop + Math.min(96, visibleHeight * 0.2);
-      const distance = editor.getBoundingClientRect().top - targetTop;
-      if (distance > 1) window.scrollBy({ top: distance, behavior: "instant" });
-    });
-  }
-
-  // The keyboard can resize the visible viewport after focus returns.
-  viewport?.addEventListener("resize", positionEditor);
-  input.addEventListener("blur", () => {
-    viewport?.removeEventListener("resize", positionEditor);
-    cancelAnimationFrame(frame);
-  }, { once: true });
-  input.focus({ preventScroll: true });
-  input.select();
-  positionEditor();
+function closeTaskDialog() {
+  taskDialog.close();
+  taskDialog.querySelector("form")?.remove();
 }
 
-function editTitle(task, label) {
-  const surface = label.closest(".task-surface");
-  if (saving || surface.nextElementSibling?.matches(".title-editor")) return;
+document.querySelector("#task-close").onclick = () => {
+  if (!saving) closeTaskDialog();
+};
+taskDialog.oncancel = event => {
+  event.preventDefault();
+  if (!saving) closeTaskDialog();
+};
+
+function openTaskDialog({ task, parent, categoryId = 0 } = {}) {
+  if (saving || loading || !board || taskDialog.open) return;
   closeOpenRow?.();
+  const initial = task || { categoryId, dueBy: calendar.hidden ? undefined : selectedDay,
+    assignee: mineOnly ? userId : undefined };
+  document.querySelector("#task-dialog-title").textContent = task ? "Edit task" : parent ? "New subtask" : "New task";
   const editor = document.createElement("form");
   const input = document.createElement("input");
   const submit = document.createElement("button");
   const cancel = document.createElement("button");
   editor.className = "title-editor";
-  const due = dueControl(editor, task.dueBy, true, task);
+  if (parent) {
+    const context = document.createElement("small");
+    context.textContent = "Under " + parent.title;
+    editor.append(context);
+  }
+  const due = dueControl(editor, initial);
   const category = document.createElement("select");
-  if (board.categories.length) {
+  if (!parent && (board.categories.length || task?.parentId != null)) {
     const label = document.createElement("label");
     label.className = "task-category";
     label.append("Category", category);
-    if (task.parentId != null) category.add(new Option("Keep under parent", ""));
+    if (initial.parentId != null) category.add(new Option("Keep under parent", ""));
     category.add(new Option("Uncategorized", "0"));
     for (const { id, name } of board.categories) category.add(new Option(name, String(id)));
-    category.value = task.parentId != null ? "" : String(task.categoryId ?? 0);
+    category.value = initial.parentId != null ? "" : String(initial.categoryId ?? 0);
     editor.append(label);
-    if (task.parentId != null) {
+    if (initial.parentId != null) {
       const note = document.createElement("small");
       note.textContent = "Choosing a category moves this subtask out of its parent.";
       note.hidden = true;
@@ -516,37 +503,49 @@ function editTitle(task, label) {
     }
   }
   input.type = "text";
-  input.value = task.title;
+  input.id = "task";
+  input.value = task?.title || "";
+  input.placeholder = "Task name";
   input.maxLength = 200;
   input.required = true;
-  input.setAttribute("aria-label", "Edit task title");
-  submit.textContent = "Save";
+  input.setAttribute("aria-label", "Task name");
+  submit.textContent = task ? "Save" : "Add task";
   cancel.type = "button";
   cancel.textContent = "Cancel";
-  cancel.onclick = () => {
-    if (saving) return;
-    editor.remove();
-    label.setAttribute("aria-expanded", "false");
-    label.focus();
-  };
-  editor.onkeydown = event => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      cancel.click();
-    }
-  };
+  cancel.onclick = closeTaskDialog;
+  const error = document.createElement("div");
+  error.setAttribute("role", "alert");
+  const actions = document.createElement("footer");
+  actions.append(cancel, submit);
   editor.onsubmit = async event => {
     event.preventDefault();
+    if (saving || loading) return;
     const title = input.value.trim();
-    if (!title) return;
+    if (!title) {
+      error.textContent = "Enter a task name.";
+      return;
+    }
     const destination = Number(category.value);
-    const moving = category.value !== "" && !inCategory(task, destination);
+    const moving = task && category.value !== "" && !inCategory(task, destination);
     const details = due.details();
-    if (!moving && title === task.title && due.value === (task.dueBy || "") &&
-        Object.keys(details).every(key => details[key] === task[key])) return cancel.onclick();
+    if (task && !moving && title === task.title && due.value === (task.dueBy || "") &&
+        Object.keys(details).every(key => details[key] === task[key])) return closeTaskDialog();
     const undo = moving ? { message: "Moved to " + category.selectedOptions[0].text + "." } : undefined;
     const dueBy = due.value || undefined;
+    error.textContent = "";
+    editor.inert = true;
+    submit.textContent = "Saving…";
+    let savedId = task?.id;
     const saved = await save((tasks, categories) => {
+      if (!task) {
+        if (parent) updateTree(tasks, parent, "add", title, dueBy, details);
+        else {
+          requireUnchanged(!destination || categories.some(entry => entry.id === destination));
+          addCategoryTask(tasks, destination, title, dueBy, details);
+        }
+        savedId = tasks.at(-1).id;
+        return;
+      }
       const item = tasks.find(item => item.id === task.id);
       requireUnchanged(item);
       editField(item, task, "title", title);
@@ -560,24 +559,41 @@ function editTitle(task, label) {
         requireUnchanged(!destination || categories.some(entry => entry.id === destination));
         moveToCategory(tasks, item, destination);
       }
-    }, task.id, ".task-title", undo);
-    if (saved && moving) {
-      collapsedCategories.delete(destination);
-      searchCategories.delete(destination);
-      filterTasks();
-      const target = list.querySelector(`li[data-id="${task.id}"] .task-title`);
-      if (target.closest("[hidden]")) {
-        if (task.done) showCompleted = true;
-        resetSearch();
-      }
-      target.focus();
+    }, null, undefined, undo);
+    if (!editor.isConnected) return;
+    if (!saved) {
+      editor.inert = false;
+      submit.textContent = task ? "Save" : "Add task";
+      error.textContent = notice.textContent || "Couldn’t save. Try again.";
+      return;
     }
+    closeTaskDialog();
+    const item = board.tasks.find(entry => entry.id === savedId);
+    if (!task && mineOnly && item.assignee !== userId) setMine(false);
+    if (!calendar.hidden) {
+      if (item.dueBy) return selectDay(item.dueBy);
+      showCalendar(false);
+    }
+    const target = list.querySelector(`li[data-id="${savedId}"] .task-title`);
+    if (!task || moving) {
+      let root = item;
+      while (root.parentId != null) {
+        expanded.add(root.parentId);
+        root = board.tasks.find(entry => entry.id === root.parentId);
+      }
+      collapsedCategories.delete(root.categoryId || 0);
+      searchCategories.delete(root.categoryId || 0);
+      if (item.done) showCompleted = true;
+      if (!task || target.closest("[hidden]")) resetSearch();
+      filterTasks();
+    }
+    if (!target.closest("[hidden]")) target.focus();
   };
   editor.prepend(input);
-  editor.append(submit, cancel);
-  label.setAttribute("aria-expanded", "true");
-  surface.after(editor);
-  focusTaskEditor(input, editor);
+  editor.append(error, actions);
+  taskDialog.append(editor);
+  taskDialog.showModal();
+  taskDialog.scrollTop = 0;
 }
 
 function inCategory(task, id) {
@@ -673,42 +689,8 @@ function renderCategory(category, tasks, renderTask) {
   header.append(heading, rule, addTask, edit);
   section.append(header);
 
-  const taskForm = categoryForm("New task in " + name, categoryTaskDrafts.get(id) ?? "", "Add", async title => {
-    categoryTaskDrafts.delete(id);
-    const dueBy = taskDue.value;
-    const details = taskDue.details();
-    if (await save((tasks, categories) => {
-      requireUnchanged(!id || categories.some(entry => entry.id === id));
-      addCategoryTask(tasks, id, title, dueBy, details);
-    })) {
-      const wasCollapsed = collapsedCategories.delete(id);
-      if (search.value) resetSearch();
-      else if (wasCollapsed) filterTasks();
-      list.querySelector(`[data-category="${id}"] .category-add input`)?.focus();
-    } else {
-      categoryTaskDrafts.set(id, title);
-    }
-  });
-  const taskDue = dueControl(taskForm);
-  taskForm.classList.add("category-add");
-  taskForm.id = "add-to-category-" + id;
-  taskForm.hidden = !openCategoryForms.has(id);
-  taskForm.firstElementChild.oninput = event => categoryTaskDrafts.set(id, event.target.value);
-  addTask.textContent = taskForm.hidden ? "+" : "×";
-  addTask.setAttribute("aria-controls", taskForm.id);
-  addTask.setAttribute("aria-expanded", String(!taskForm.hidden));
-  addTask.onclick = () => {
-    const open = !openCategoryForms.has(id);
-    setPanel(taskForm, addTask, open, true);
-    addTask.textContent = open ? "×" : "+";
-    if (!open) openCategoryForms.delete(id);
-    else {
-      if (rows.inert) showRows(true);
-      openCategoryForms.add(id);
-      taskForm.firstElementChild.focus();
-    }
-  };
-  section.append(taskForm);
+  addTask.setAttribute("aria-haspopup", "dialog");
+  addTask.onclick = () => openTaskDialog({ categoryId: id });
 
   edit.textContent = categoryNames.has(id) ? (id ? "Cancel" : "Done") : (id ? "Edit" : "Sort");
   edit.classList.add("category-edit");
@@ -724,7 +706,7 @@ function renderCategory(category, tasks, renderTask) {
     closeOpenRow?.();
     section.replaceWith(replacement);
     filterTasks();
-    (replacement.querySelector(".category-rename input") ?? replacement.querySelector(".category-edit")).focus();
+    replacement.querySelector(".category-edit").focus({ preventScroll: true });
   };
   if (categoryNames.has(id) && id) {
     const rename = categoryForm("Category name", categoryNames.get(id), "Save", async name => {
@@ -776,7 +758,7 @@ newCategory.onclick = () => {
   const open = newCategory.getAttribute("aria-expanded") !== "true";
   setPanel(categoryCreate, newCategory, open, true);
   newCategory.textContent = open ? "Cancel" : "+ New category";
-  if (open) categoryCreate.querySelector("input").focus();
+  if (open) categoryCreate.scrollIntoView?.({ block: "nearest" });
 };
 categoryCreate.onsubmit = async event => {
   event.preventDefault();
@@ -785,6 +767,7 @@ categoryCreate.onsubmit = async event => {
   if (name && await save((_, categories) => appendItem(categories, { name }))) {
     field.value = "";
     resetSearch();
+    if (mineOnly) setMine(false);
     newCategory.textContent = "+ New category";
     setPanel(categoryCreate, newCategory, false, true);
     newCategory.focus();
@@ -833,8 +816,8 @@ function render() {
       title.append(badge);
       describeDue(badge, task);
     }
-    title.setAttribute("aria-expanded", "false");
-    title.onclick = () => editTitle(task, title);
+    title.setAttribute("aria-haspopup", "dialog");
+    title.onclick = () => openTaskDialog({ task });
     options.className = "task-options";
     options.textContent = "⋯";
     options.setAttribute("aria-label", "Actions for " + task.title);
@@ -877,55 +860,34 @@ function render() {
       const fold = document.createElement("button");
       const branch = document.createElement("div");
       const nested = document.createElement("ul");
-      const editor = document.createElement("form");
-      const input = document.createElement("input");
-      const submit = document.createElement("button");
       fold.className = children.length ? "task-fold" : "task-fold empty";
       fold.type = "button";
       fold.setAttribute("aria-label", (children.length ? "Subtasks for " : "Add subtask to ") + task.title);
       branch.className = "task-branch";
       branch.id = "branch-" + task.id;
-      fold.setAttribute("aria-controls", branch.id);
+      if (!children.length) fold.setAttribute("aria-haspopup", "dialog");
+      else fold.setAttribute("aria-controls", branch.id);
       fold.onclick = () => {
+        if (!children.length) return openTaskDialog({ parent: task });
         const open = fold.getAttribute("aria-expanded") !== "true";
         if (search.value.trim() || mineOnly) searchFolds.set(task.id, open);
         else if (open) expanded.add(task.id);
         else expanded.delete(task.id);
         setPanel(branch, fold, open, true);
-        if (open && !children.length) input.focus();
       };
       content.prepend(fold);
       nested.setAttribute("aria-label", "Subtasks for " + task.title);
       nested.append(...children.map(child => renderTask(child, depth + 1)));
-      editor.className = "subtask-form row";
-      input.type = "text";
-      input.placeholder = "New subtask";
-      input.setAttribute("aria-label", "New subtask for " + task.title);
-      input.required = true;
-      input.maxLength = 200;
-      submit.textContent = "Add";
-      editor.onsubmit = async event => {
-        event.preventDefault();
-        const value = input.value.trim();
-        if (!value) return;
-        const selector = ":scope > .task-branch > .subtask-form input";
-        const categoryId = Number(row.closest("section").dataset.category);
-        const ancestors = [];
-        for (let item = row; item; item = item.parentElement.closest("li")) {
-          ancestors.push(Number(item.dataset.id));
-        }
-        const dueBy = subDue.value || undefined;
-        const details = subDue.details();
-        if (await save(store => updateTree(store, task, "add", value, dueBy, details))) {
-          ancestors.forEach(id => expanded.add(id));
-          collapsedCategories.delete(categoryId);
-          resetSearch();
-          list.querySelector(`li[data-id="${task.id}"]`)?.querySelector(selector)?.focus();
-        }
-      };
-      editor.append(input, submit);
-      const subDue = dueControl(editor);
-      branch.append(nested, editor);
+      branch.append(nested);
+      if (children.length) {
+        const child = document.createElement("button");
+        child.type = "button";
+        child.className = "quiet-button";
+        child.textContent = "+ Add subtask";
+        child.setAttribute("aria-haspopup", "dialog");
+        child.onclick = () => openTaskDialog({ parent: task });
+        branch.append(child);
+      }
       row.append(branch);
     }
     return row;
@@ -933,7 +895,7 @@ function render() {
 
   const roots = byParent.get(null) ?? [];
   const sections = [];
-  if (!categories.length || roots.some(task => inCategory(task, 0)) || openCategoryForms.has(0)) {
+  if (!categories.length || roots.some(task => inCategory(task, 0))) {
     sections.push(renderCategory({ id: 0, name: "Uncategorized" },
       roots.filter(task => inCategory(task, 0)), renderTask));
   }
@@ -978,24 +940,7 @@ async function save(operation, focusId, selector = ".task-options", undo) {
   }
 }
 
-form.onsubmit = async event => {
-  event.preventDefault();
-  const title = field.value.trim();
-  if (!title || add.disabled || saving) return;
-  const previous = field.value;
-  const dueBy = quickDue.value;
-  const details = quickDue.details();
-  if (await save(store => addCategoryTask(store, 0, title, dueBy, details)) && field.value === previous && quickDue.value === dueBy) {
-    field.value = "";
-    quickDue.resetDetails();
-    quickDue.value = "";
-    quickDue.oninput();
-    const wasCollapsed = collapsedCategories.delete(0);
-    if (search.value) resetSearch();
-    else if (wasCollapsed) filterTasks();
-    field.focus();
-  }
-};
+add.onclick = () => openTaskDialog();
 
 if ("serviceWorker" in navigator) {
   const updateNotice = document.querySelector("#update-notice");
@@ -1010,10 +955,7 @@ if ("serviceWorker" in navigator) {
 
   navigator.serviceWorker.addEventListener("controllerchange", () => {
     if (!hadController) return;
-    const hasDraft = field.value || quickDue.value || dayInput.value || categoryCreate.querySelector("input").value ||
-      list.querySelector(".title-editor, .category-rename") ||
-      [...list.querySelectorAll(".subtask-form input, .category-add input")].some(input => input.value);
-    if (hasDraft || saving || undoEntry) updateNotice.hidden = false;
+    if (hasDraft() || saving || undoEntry) updateNotice.hidden = false;
     else reload();
   });
   document.querySelector("#reload-app").onclick = () => {
@@ -1042,143 +984,111 @@ const shortDay = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "shor
 const fullDay = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" });
 const monthName = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
 
-function dueControl(container, initial = "", editing = false, task = {}) {
-  const host = container.querySelector(".row") || container;
-  const calendarEntry = container.id === "day-add";
+function dueControl(host, task) {
   const panel = document.createElement("div");
   const label = document.createElement("label");
   const input = document.createElement("input");
   const clear = document.createElement("button");
-  const toggle = document.createElement("button");
   panel.className = "due-panel";
   input.type = "date";
   input.min = "0001-01-01";
   input.max = "9999-12-31";
-  input.value = initial;
+  input.value = task.dueBy || "";
   label.append("Due by", input);
-  clear.type = toggle.type = "button";
-  clear.textContent = "Clear";
-  clear.className = toggle.className = "quiet-button";
-  toggle.textContent = "Details";
-  if (!calendarEntry) panel.append(label, clear);
+  clear.type = "button";
+  clear.title = "Clear due date";
+  clear.setAttribute("aria-label", clear.title);
+  clear.textContent = "×";
+  clear.className = "clear-field";
+  const dateRow = document.createElement("div");
+  dateRow.className = "clearable";
+  dateRow.append(label, clear);
+  panel.append(dateRow);
   const fields = document.createElement("div");
   fields.className = "schedule-fields";
   panel.append(fields);
-  let repeat, every, remind, early, assign;
+  let assignee = task.assignee || "";
   const removeTime = document.createElement("button");
   removeTime.type = "button";
-  removeTime.className = "quiet-button";
-  removeTime.textContent = "Clear reminder";
+  removeTime.className = "clear-field";
+  removeTime.title = "Clear reminder";
+  removeTime.setAttribute("aria-label", removeTime.title);
+  removeTime.textContent = "×";
   removeTime.onclick = () => {
     remind.value = "";
     early.selectedIndex = 0;
     update();
-    remind.focus();
   };
+  const assignment = document.createElement("div");
+  assignment.className = "assignment-row";
   const choices = document.createElement("div");
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", "Assign to");
+  assignment.append("Assign to", choices);
   choices.className = "member-choices";
   function markChoice() {
     for (const choice of choices.children) {
-      choice.setAttribute("aria-pressed", String(choice.value === assign.value));
+      choice.setAttribute("aria-pressed", String(choice.value === assignee));
     }
   }
-  function build() {
-    if (repeat) return;
-    fields.innerHTML = `
-      <label class="repeat-line">Repeat <select aria-label="Repeat">
-        <option value="">Never</option><option value="day">Daily</option>
-        <option value="week">Weekly</option><option value="month">Monthly</option>
-        <option value="year">Yearly</option></select></label>
-      <label hidden>Every <input type="number" min="1" max="365" value="1" aria-label="Repeat interval"><span></span></label>
-      <label>Remind <input type="time" aria-label="Reminder time"></label>
-      <label hidden>When <select aria-label="Reminder day"><option>On due date</option><option>Day before</option></select></label>
-      <label hidden>Assign to <select aria-label="Assign to"></select></label>`;
-    [repeat, every, remind, early, assign] = fields.querySelectorAll("input,select");
-    early.parentElement.after(removeTime);
-    fields.append(choices);
-    assign.onchange = markChoice;
-    repeat.value = task.repeat || "";
-    every.value = task.every || 1;
-    remind.value = task.remind || "";
-    early.selectedIndex = task.early ? 1 : 0;
-    every.oninput = input.onchange = repeat.onchange = remind.oninput = update;
-    update();
-    populate();
+  fields.innerHTML = `
+    <label class="repeat-line">Repeat <select aria-label="Repeat">
+      <option value="">Never</option><option value="day">Daily</option>
+      <option value="week">Weekly</option><option value="month">Monthly</option>
+      <option value="year">Yearly</option></select></label>
+    <label hidden class="interval">Every <input type="number" min="1" max="365" value="1" aria-label="Repeat interval"><span></span></label>
+    <div class="clearable"><label>Reminder <input type="time" aria-label="Reminder time"></label></div>
+    <label hidden>When <select aria-label="Reminder day"><option>On due date</option><option>Day before</option></select></label>`;
+  const [repeat, every, remind, early] = fields.querySelectorAll("input,select");
+  remind.closest(".clearable").append(removeTime);
+  fields.append(assignment);
+  repeat.value = task.repeat || "";
+  every.value = task.every || 1;
+  remind.value = task.remind || "";
+  early.selectedIndex = task.early ? 1 : 0;
+  every.oninput = input.onchange = repeat.onchange = remind.oninput = update;
+  update();
+
+  if (!members.some(person => person.id === assignee)) assignee = "";
+  for (const person of members) {
+    const choice = document.createElement("button");
+    choice.type = "button";
+    choice.title = "Assign to " + memberName(person);
+    choice.setAttribute("aria-label", choice.title + ", colour " + person.colour);
+    choice.value = person.id;
+    choice.append(memberIcon(person));
+    choice.onclick = () => {
+      assignee = assignee === person.id ? "" : person.id;
+      markChoice();
+    };
+    choices.append(choice);
   }
-  function populate() {
-    if (!assign) return;
-    const value = assign.value || task.assignee || "";
-    assign.replaceChildren(new Option("Unassigned", ""));
-    choices.replaceChildren();
-    for (const person of members) {
-      assign.add(new Option(memberName(person), person.id));
-      const choice = document.createElement("button");
-      choice.type = "button";
-      choice.title = "Assign to " + memberName(person);
-      choice.setAttribute("aria-label", choice.title + ", colour " + person.colour);
-      choice.value = person.id;
-      choice.append(memberIcon(person));
-      choice.onclick = () => {
-        assign.value = assign.value === person.id ? "" : person.id;
-        markChoice();
-      };
-      choices.append(choice);
-    }
-    assign.value = value;
-    assign.parentElement.hidden = !members.length;
-    markChoice();
-  }
+  assignment.hidden = !members.length;
+  markChoice();
   function update() {
     every.parentElement.hidden = !repeat.value;
     every.required = Boolean(repeat.value);
     every.disabled = !repeat.value;
     every.nextElementSibling.textContent = repeat.value + (Number(every.value) === 1 ? "" : "s");
     removeTime.hidden = early.parentElement.hidden = !remind.value;
-    input.required = !calendarEntry && Boolean(repeat.value || remind.value);
+    input.required = Boolean(repeat.value || remind.value);
   }
-  input.populate = populate;
   input.details = () => {
-    if (!repeat) return {};
     return {
       repeat: repeat.value || undefined, every: repeat.value ? Number(every.value) : undefined,
-      anchor: repeat.value ? (task.dueBy === input.value && task.anchor || Number((calendarEntry ? selectedDay : input.value).slice(-2))) : undefined,
+      anchor: repeat.value ? (task.dueBy === input.value && task.anchor || Number(input.value.slice(-2))) : undefined,
       remind: remind.value || undefined, early: remind.value && early.selectedIndex === 1 || undefined,
-      assignee: assign.value || undefined
+      assignee: assignee || undefined
     };
   };
-  input.resetDetails = () => {
-    if (!repeat) return;
-    repeat.value = remind.value = assign.value = "";
-    early.selectedIndex = 0;
-    every.value = 1;
-    markChoice();
-    update();
-  };
-  if (editing) build();
-  if (!editing) {
-    host.classList.add("date-enabled");
-    host.insertBefore(toggle, calendarEntry ? null : host.querySelector("button"));
-    toggle.onclick = () => {
-      build();
-      panel.hidden = !panel.hidden;
-      toggle.setAttribute("aria-expanded", String(!panel.hidden));
-      if (!panel.hidden) (calendarEntry ? repeat : input).focus();
-      else if (calendarEntry || !assign.value) input.resetDetails();
-    };
-  }
   host.append(panel);
-  input.oninput = () => {
-    clear.hidden = !input.value;
-    panel.hidden = !editing && !input.value && !assign?.value && document.activeElement !== input;
-    toggle.setAttribute("aria-expanded", String(!panel.hidden));
-    toggle.hidden = Boolean(input.value || assign?.value);
-  };
+  input.oninput = () => { clear.hidden = !input.value; };
   clear.onclick = () => {
     input.value = "";
-    if (repeat) { repeat.value = remind.value = ""; update(); }
+    repeat.value = remind.value = "";
+    update();
     input.blur();
     input.oninput();
-    (editing ? input : toggle).focus();
   };
   input.oninput();
   return input;
@@ -1202,12 +1112,8 @@ function describeDue(badge, task) {
     "Edit " + task.title + ", " + badge.textContent);
 }
 
-const quickDue = dueControl(form);
 const calendar = document.querySelector("#calendar");
 const viewToggle = document.querySelector("#view-toggle");
-const dayForm = document.querySelector("#day-add");
-const dayInput = dayForm.querySelector("input");
-const calendarDetails = dueControl(dayForm);
 const agenda = document.querySelector("#agenda");
 const days = document.querySelector("#days");
 let selectedDay = dayKey(new Date());
@@ -1216,8 +1122,8 @@ function showCalendar(open) {
   closeOpenRow?.();
   calendar.hidden = !open;
   document.querySelector("#list-view").hidden = open;
-  newCategory.hidden = open;
-  viewToggle.textContent = open ? "List" : "Calendar";
+  viewToggle.title = open ? "Show list" : "Show calendar";
+  viewToggle.setAttribute("aria-label", viewToggle.title);
   viewToggle.setAttribute("aria-expanded", String(open));
   if (open) renderCalendar();
   else agenda.replaceChildren();
@@ -1225,10 +1131,6 @@ function showCalendar(open) {
 
 function resetCalendar() {
   selectedDay = dayKey(new Date());
-  dayForm.reset();
-  calendarDetails.resetDetails();
-  calendarDetails.oninput();
-  quickDue.oninput();
   agenda.replaceChildren();
   days.replaceChildren();
   showCalendar(false);
@@ -1251,34 +1153,6 @@ function moveMonth(offset) {
 document.querySelector("#previous-month").onclick = () => moveMonth(-1);
 document.querySelector("#next-month").onclick = () => moveMonth(1);
 document.querySelector("#today").onclick = () => selectDay(dayKey(new Date()));
-
-dayForm.onsubmit = async event => {
-  event.preventDefault();
-  const title = dayInput.value.trim();
-  const dueBy = selectedDay;
-  const details = calendarDetails.details();
-  if (title && await save(tasks => addCategoryTask(tasks, 0, title, dueBy, details))) {
-    if (dayInput.value.trim() === title) {
-      dayInput.value = "";
-      calendarDetails.resetDetails();
-      calendarDetails.oninput();
-    }
-    dayInput.focus();
-  }
-};
-
-function openScheduledTask(task, parents, categoryId) {
-  showCalendar(false);
-  resetSearch();
-  if (mineOnly && task.assignee !== userId) setMine(false);
-  if (task.done || parents.some(parent => parent.done)) showCompleted = true;
-  collapsedCategories.delete(categoryId);
-  for (const parent of parents) expanded.add(parent.id);
-  filterTasks();
-  const button = list.querySelector(`li[data-id="${task.id}"] .task-title`);
-  button.focus();
-  button.click();
-}
 
 function renderCalendar() {
   const today = dayKey(new Date());
@@ -1350,7 +1224,8 @@ function renderCalendar() {
     path.textContent = [categories.get(root.categoryId) || "Uncategorized",
       ...parents.map(parent => parent.title)].join(" › ");
     title.append(path);
-    title.onclick = () => openScheduledTask(task, parents, root.categoryId || 0);
+    title.setAttribute("aria-haspopup", "dialog");
+    title.onclick = () => openTaskDialog({ task });
     row.append(check, title);
     appendMember(row, task);
     agenda.append(row);
@@ -1442,7 +1317,9 @@ function appendMember(container, task) {
 
 function setMine(value) {
   mineOnly = value;
-  document.querySelector("#mine").setAttribute("aria-pressed", String(value));
+  const mine = document.querySelector("#mine");
+  mine.setAttribute("aria-pressed", String(value));
+  mine.title = value ? "Show all family tasks" : "Show my tasks";
   searchFolds.clear();
   if (board) {
     filterTasks();

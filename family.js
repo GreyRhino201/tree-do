@@ -57,8 +57,7 @@ function clearList() {
   list.replaceChildren();
   members = [];
   setMine(false);
-  quickDue.resetDetails();
-  form.reset();
+  closeTaskDialog();
   resetCalendar();
   categoryCreate.reset();
   categoryCreate.hidden = true;
@@ -79,10 +78,7 @@ function clearList() {
 }
 
 function hasDraft() {
-  return field.value || quickDue.value || dayInput.value || categoryCreate.querySelector("input").value ||
-    list.querySelector(".title-editor, .category-rename, input:focus") ||
-    [...list.querySelectorAll("input:not([type=number]), select[aria-label=Repeat], select[aria-label=\"Assign to\"]")].some(input => input.value) ||
-    [...categoryTaskDrafts.values()].some(Boolean);
+  return taskDialog.open || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
 }
 
 function actionButton(label, callback) {
@@ -158,7 +154,6 @@ async function loadList(scope, params = {}, background = false) {
     }
     members = roster;
     refreshAssignees();
-    byId("mine").hidden = scope !== "family";
     if (scope === "family") displayFamily(data);
     if (params.action === "invite") {
       byId("invite").reset();
@@ -336,8 +331,10 @@ document.addEventListener("visibilitychange", refreshVisible);
 window.addEventListener("online", refreshVisible);
 
 function refreshAssignees() {
-  quickDue.populate();
-  calendarDetails.populate();
+  const me = members.find(person => person.id === userId);
+  const mine = byId("mine");
+  mine.hidden = !me;
+  mine.replaceChildren(...(me ? [memberIcon(me)] : []));
 }
 
 function familyMembers(data) {
@@ -476,7 +473,10 @@ async function loadPushSettings() {
 pushOptions.onsubmit = async event => {
   event.preventDefault();
   const fields = pushOptions.elements;
-  if (fields.digest.checked && !fields.summary.value) return fields.summary.focus();
+  if (fields.digest.checked && !fields.summary.value) {
+    pushInfo.textContent = "Choose a time for the daily summary.";
+    return;
+  }
   byId("push-enable").disabled = true;
   try {
     if (Notification.permission !== "granted" && await Notification.requestPermission() !== "granted") {

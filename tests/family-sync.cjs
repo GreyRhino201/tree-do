@@ -42,6 +42,9 @@ async function client(t, id, server) {
       return Response.json(server.data);
     }
   });
+  const dialog = window.document.querySelector("#task-dialog");
+  dialog.showModal ??= () => { dialog.open = true; };
+  dialog.close ??= () => { dialog.open = false; };
   window.eval(read("app.js") + "\n" + read("family.js"));
   const find = selector => window.document.querySelector(selector);
   await until(() => !find("#workspace").hidden);
@@ -56,8 +59,9 @@ function shared() {
 }
 
 function add(find, title) {
+  if (!find(".title-editor")) find("#new-task").click();
   find("#task").value = title;
-  find("#quick-add").requestSubmit();
+  find(".title-editor").requestSubmit();
 }
 
 test("simultaneous additions survive a collision and stale undo cannot overwrite them", async t => {
@@ -73,14 +77,14 @@ test("simultaneous additions survive a collision and stale undo cannot overwrite
   };
   add(a, "Bread");
   add(b, "Milk");
-  await until(() => !a("#task").value && !b("#task").value);
+  await until(() => !a(".title-editor") && !b(".title-editor"));
   assert.equal(server.conflicts, 1);
   assert.deepEqual(server.data.board.tasks.map(item => item.title).sort(), ["Bread", "Milk"]);
   assert.equal(new Set(server.data.board.tasks.map(item => item.id)).size, 2);
   a(".task-check").click();
   await until(() => !a("#undo-bar").hidden);
   add(b, "Tea");
-  await until(() => !b("#task").value);
+  await until(() => !b(".title-editor"));
   a("#undo").click();
   await until(() => !a("#retry").hidden);
   assert.equal(server.data.board.tasks.length, 3);
@@ -109,6 +113,8 @@ test("independent fields merge and conflicting titles preserve the pending draft
   b(".title-editor input").value = "Second";
   b(".title-editor").requestSubmit();
   await until(() => !b("#retry").hidden);
+  assert.ok(b("#task-dialog").open);
+  assert.ok(b(".title-editor [role=alert]").textContent);
   assert.equal(b(".title-editor input").value, "Second");
   assert.equal(server.data.board.tasks[0].title, "First");
 });
@@ -119,8 +125,8 @@ test("stale deletion and backup restore cannot remove a new subtask", async t =>
   const a = await client(t, "a", server);
   const b = await client(t, "b", server);
   a(".task-fold").click();
-  a(".subtask-form input").value = "Get pasta";
-  a(".subtask-form").requestSubmit();
+  a(".title-editor input").value = "Get pasta";
+  a(".title-editor").requestSubmit();
   await until(() => a("li li"));
   b(".task-options").click();
   b(".task-delete").click();
@@ -138,11 +144,11 @@ test("repeat advances through leap day, retains member and reminder and can be u
   const id = "aaaaaaaa-1111-4111-8111-111111111111";
   server.data.members = [{ id, letter: "A", colour: "#126548" }];
   const a = await client(t, "a", server);
-  a("#quick-add .quiet-button").click();
-  a("#quick-add input[type=date]").value = "2096-01-31";
-  a("#quick-add select[aria-label=Repeat]").value = "month";
-  a("#quick-add input[type=time]").value = "07:45";
-  a("#quick-add .member-choices button").click();
+  a("#new-task").click();
+  a(".title-editor input[type=date]").value = "2096-01-31";
+  a(".title-editor select[aria-label=Repeat]").value = "month";
+  a(".title-editor input[type=time]").value = "07:45";
+  a(".title-editor .member-choices button").click();
   add(a, "Change filter");
   await until(() => a("#tasks time"));
   assert.equal(a("#tasks .member-icon").textContent, "A");
@@ -189,14 +195,14 @@ test("calendar entry saves recurrence, reminder and assignment on the selected d
   const a = await client(t, "a", server);
   a("#view-toggle").click();
   a("#days button").click();
-  a("#day-add .quiet-button").click();
-  a("#day-add input[type=text]").value = "Bins";
-  a("#day-add select[aria-label=Repeat]").value = "week";
-  a("#day-add input[type=number]").value = "2";
-  a("#day-add input[type=time]").value = "19:00";
-  a("#day-add select[aria-label='Reminder day']").selectedIndex = 1;
-  a("#day-add .member-choices button").click();
-  a("#day-add").requestSubmit();
+  a("#new-task").click();
+  a(".title-editor input[type=text]").value = "Bins";
+  a(".title-editor select[aria-label=Repeat]").value = "week";
+  a(".title-editor input[type=number]").value = "2";
+  a(".title-editor input[type=time]").value = "19:00";
+  a(".title-editor select[aria-label='Reminder day']").selectedIndex = 1;
+  a(".title-editor .member-choices button").click();
+  a(".title-editor").requestSubmit();
   await until(() => a("#agenda .member-icon"));
   const task = server.data.board.tasks[0];
   assert.ok(task.dueBy.endsWith("-01"));
@@ -205,4 +211,88 @@ test("calendar entry saves recurrence, reminder and assignment on the selected d
   assert.equal(task.every, 2);
   assert.equal(task.early, true);
   assert.equal(task.remind, "19:00");
+  a("#agenda .task-title").click();
+  assert.equal(a("#task").value, "Bins");
+  a(".title-editor input[type=date]").value = "2030-07-14";
+  a(".title-editor").requestSubmit();
+  await until(() => !a(".title-editor"));
+  assert.equal(a("#calendar").hidden, false);
+  assert.ok(a("#agenda .task-title").textContent.includes("Bins"));
+  assert.equal(server.data.board.tasks[0].dueBy, "2030-07-14");
+});
+
+test("assignment icons switch and clear the saved assignee without a dropdown", async t => {
+  const server = shared();
+  const first = "aaaaaaaa-1111-4111-8111-111111111111";
+  const second = "bbbbbbbb-1111-4111-8111-111111111111";
+  server.data.members = [
+    { id: first, letter: "A", colour: "#126548" },
+    { id: second, letter: "B", colour: "#7448aa" }
+  ];
+  server.data.board.tasks = [{ id: 1, title: "Laundry", done: false, assignee: first }];
+  const a = await client(t, "a", server);
+  a(".task-title").click();
+  assert.equal(a('.title-editor select[aria-label="Assign to"]'), null);
+  const selected = '.title-editor .member-choices [aria-pressed="true"]';
+  assert.equal(a(selected).value, first);
+  a(".title-editor .member-choices button:last-child").click();
+  assert.equal(a(selected).value, second);
+  a(".title-editor").requestSubmit();
+  await until(() => !a(".title-editor"));
+  assert.equal(server.data.board.tasks[0].assignee, second);
+  a(".task-title").click();
+  a(selected).click();
+  assert.equal(a(selected), null);
+  a(".title-editor").requestSubmit();
+  await until(() => !a(".title-editor"));
+  assert.equal(server.data.board.tasks[0].assignee, undefined);
+});
+
+test("opening editors and details never focuses a form field or selects the task title", async t => {
+  const server = shared();
+  server.data.board.categories = [{ id: 1, name: "Home" }];
+  server.data.board.tasks = [{ id: 1, title: "Clean", done: false, categoryId: 1 }];
+  const a = await client(t, "a", server);
+  const doc = a("#workspace").ownerDocument;
+  const focused = [];
+  doc.addEventListener("focusin", event => {
+    if (event.target.matches("input, select, textarea")) focused.push(event.target.outerHTML);
+  });
+  a(".task-title").click();
+  const title = a(".title-editor input");
+  assert.equal(title.selectionStart, title.selectionEnd);
+  a(".title-editor footer button").click();
+  a("#new-task").click();
+  assert.equal(a("#task").value, "");
+  assert.equal(a(".task-category select").value, "0");
+  a("#task-close").click();
+  a(".task-fold").click();
+  assert.equal(a(".title-editor small").textContent, "Under Clean");
+  a("#task-close").click();
+  a(".category-heading > .category-icon").click();
+  assert.equal(a(".task-category select").value, "1");
+  a("#task-close").click();
+  a(".category-edit").click();
+  a("#new-category").click();
+  a("#view-toggle").click();
+  a("#new-task").click();
+  assert.ok(a(".title-editor input[type=date]").value);
+  assert.deepEqual(focused, []);
+  assert.equal(server.writes, 0);
+});
+
+test("category popup adds a task and the editor can move it", async t => {
+  const server = shared();
+  server.data.board.categories = [{ id: 1, name: "Home" }, { id: 2, name: "Garden" }];
+  const a = await client(t, "a", server);
+  a('[data-category="1"] .category-icon').click();
+  add(a, "Plant herbs");
+  await until(() => !a(".title-editor"));
+  a('[data-category="1"] .task-title').click();
+  a(".task-category select").value = "2";
+  a(".title-editor").requestSubmit();
+  await until(() => !a(".title-editor"));
+  assert.equal(a('[data-category="2"] .task-title').textContent, "Plant herbs");
+  assert.equal(server.data.board.tasks.length, 1);
+  assert.equal(server.data.board.tasks[0].categoryId, 2);
 });
