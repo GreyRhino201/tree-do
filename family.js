@@ -22,6 +22,8 @@ function showFailure(error) {
   byId("retry").hidden = !userId;
 }
 
+class RevisionConflict extends Error {}
+
 async function rpc(scope, body = {}) {
   const { data: { session }, error } = await auth.getSession();
   if (error || !session || session.user.id !== userId) throw Error("Sign in again to continue.");
@@ -35,7 +37,7 @@ async function rpc(scope, body = {}) {
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(15000)
   });
-  if (response.status === 409) throw Error("Someone changed this list. Your edit wasn’t saved. Refresh and retry.");
+  if (response.status === 409 && body.payload) throw new RevisionConflict();
   if (!response.ok) {
     if (response.status === 401) throw Error("Your session expired. Sign out and sign in again.");
     if (response.status === 403) throw Error("Access denied. Refresh your list.");
@@ -124,10 +126,8 @@ async function loadList(scope, params = {}, background = false) {
       if (scope === "family" && !byId("family").open) displayFamily(data);
       return;
     }
-    if (background && board && data.board && hasDraft()) {
-      showFailure(Error("This list has changed. Finish your edits before refreshing."));
-      return;
-    }
+    // Keep editors intact. Saving will pick up the newer revision.
+    if (background && board && data.board && hasDraft()) return;
     const next = data.board && readBackup(JSON.stringify({ ...data.board, version: 2 }));
     if (discard || switching || !data.board || data.id !== familyId) clearList();
     currentList = scope;
@@ -170,17 +170,57 @@ async function loadList(scope, params = {}, background = false) {
   }
 }
 
-async function saveBoard(next) {
+// Replay the user's operation, never a stale copy of the entire list.
+// Only retry explicit revision conflicts: a timeout might have committed.
+async function saveBoard(operation, undo) {
   const request = ++requestNumber;
-  const payload = readBackup(JSON.stringify({ ...next, version: 2 }));
-  const args = { expected: revision, payload };
-  if (currentList === "family") Object.assign(args, { action: "save", target: familyId });
-  const result = await rpc(currentList, args);
-  if (request !== requestNumber) throw Error("Account changed. Please refresh.");
-  revision = result.revision;
-  board = payload;
-  notice.textContent = "";
-  byId("retry").hidden = true;
+  const scope = currentList;
+  const target = familyId;
+  const original = board;
+  const initialRevision = revision;
+  function checkSession() {
+    if (request !== requestNumber || scope !== currentList || target !== familyId || !userId) {
+      throw Error("Account changed. Please refresh.");
+    }
+  }
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let base = original;
+    let expected = initialRevision;
+    if (scope === "family" || attempt > 0) {
+      const latest = await rpc(scope);
+      checkSession();
+      if (!latest.board || latest.id !== target) throw Error("List access changed. Refresh your list.");
+      expected = latest.revision;
+      if (expected !== initialRevision) {
+        base = readBackup(JSON.stringify({ ...latest.board, version: 2 }));
+      }
+    }
+
+    const next = structuredClone(base);
+    operation(next.tasks, next.categories, base !== original);
+    const payload = readBackup(JSON.stringify({ ...next, version: 2 }));
+    const args = { expected, payload };
+    if (scope === "family") Object.assign(args, { action: "save", target });
+    let result;
+    try {
+      result = await rpc(scope, args);
+    } catch (error) {
+      checkSession();
+      if (!(error instanceof RevisionConflict)) throw error;
+      await new Promise(resolve => setTimeout(resolve, 40 * (attempt + 1) + Math.random() * 80));
+      checkSession();
+      continue;
+    }
+    checkSession();
+    if (undo) undo.before = base.tasks;
+    revision = result.revision;
+    board = payload;
+    notice.textContent = "";
+    byId("retry").hidden = true;
+    return;
+  }
+  throw Error("This list is busy. Your change wasn’t saved. Try saving again.");
 }
 
 byId("personal-list").onclick = () => loadList("personal");

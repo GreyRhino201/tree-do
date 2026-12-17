@@ -246,13 +246,32 @@ function enableSwipe(row, content, options, actions, complete) {
   return close;
 }
 
-function updateTree(tasks, id, action, title, dueBy) {
+function requireUnchanged(condition) {
+  if (!condition) throw Error("Someone changed this item. Your change wasn’t saved. Review the latest list before retrying.");
+}
+
+function editField(item, original, key, value) {
+  if (value === original[key]) return;
+  requireUnchanged(item[key] === original[key] || item[key] === value);
+  if (value === undefined) delete item[key];
+  else item[key] = value;
+}
+
+function updateTree(tasks, original, action, title, dueBy) {
+  const id = original.id;
   const byId = new Map(tasks.map(task => [task.id, task]));
   const task = byId.get(id);
-  if (!task) return;
+  requireUnchanged(task);
   const childrenOf = parent => tasks.filter(child => child.parentId === parent.id);
   function changeBranch(item, done) {
-    for (const child of childrenOf(item)) changeBranch(child, done);
+    // Never delete an unseen child or toggle someone else's new work.
+    const before = board.tasks.find(entry => entry.id === item.id);
+    requireUnchanged(before && before.parentId === item.parentId);
+    if (action === "delete") requireUnchanged(JSON.stringify(before) === JSON.stringify(item));
+    else requireUnchanged(before.done === item.done);
+    const children = childrenOf(item);
+    requireUnchanged(children.length === board.tasks.filter(entry => entry.parentId === item.id).length);
+    for (const child of children) changeBranch(child, done);
     if (action === "delete") tasks.splice(tasks.indexOf(item), 1);
     else item.done = done;
   }
@@ -260,10 +279,16 @@ function updateTree(tasks, id, action, title, dueBy) {
     appendItem(tasks, { title, parentId: id, done: false, dueBy });
     task.done = false;
   } else {
-    changeBranch(task, !task.done);
+    changeBranch(task, !original.done);
   }
-  for (let parent = byId.get(task.parentId); parent; parent = byId.get(parent.parentId)) {
-    const children = childrenOf(parent);
+  updateParents(tasks, task.parentId);
+}
+
+function updateParents(tasks, parentId) {
+  while (parentId != null) {
+    const parent = tasks.find(item => item.id === parentId);
+    const children = tasks.filter(item => item.parentId === parentId);
+    parentId = parent.parentId;
     if (children.length) parent.done = children.every(item => item.done);
   }
 }
@@ -277,7 +302,10 @@ function dismissUndo() {
 undoButton.onclick = () => {
   const entry = undoEntry;
   if (!entry || saving) return;
-  save(tasks => tasks.splice(0, tasks.length, ...entry.before)).then(saved => {
+  save((tasks, _, changed) => {
+    requireUnchanged(!changed);
+    tasks.splice(0, tasks.length, ...entry.before);
+  }).then(saved => {
     if (saved) status.textContent = "Change undone.";
   });
 };
@@ -366,7 +394,8 @@ backupFile.onchange = async () => {
   if (board !== sourceBoard) return;
   const destination = currentList === "family" ? "the shared list for everyone in this family" : "your personal list";
   if (!confirm(`Replace ${destination} with ${backup.tasks.length} tasks and ${backup.categories.length} categories?`)) return;
-  if (await save((tasks, categories) => {
+  if (await save((tasks, categories, changed) => {
+    requireUnchanged(!changed);
     tasks.splice(0, tasks.length, ...backup.tasks);
     categories.splice(0, categories.length, ...backup.categories);
   })) {
@@ -424,6 +453,24 @@ function editTitle(task, label) {
   const cancel = document.createElement("button");
   editor.className = "title-editor";
   const due = dueControl(editor, task.dueBy, true);
+  const category = document.createElement("select");
+  if (board.categories.length) {
+    const label = document.createElement("label");
+    label.className = "task-category";
+    label.append("Category", category);
+    if (task.parentId != null) category.add(new Option("Keep under parent", ""));
+    category.add(new Option("Uncategorized", "0"));
+    for (const { id, name } of board.categories) category.add(new Option(name, String(id)));
+    category.value = task.parentId != null ? "" : String(task.categoryId ?? 0);
+    editor.append(label);
+    if (task.parentId != null) {
+      const note = document.createElement("small");
+      note.textContent = "Choosing a category moves this subtask out of its parent.";
+      note.hidden = true;
+      category.onchange = () => { note.hidden = category.value === ""; };
+      editor.append(note);
+    }
+  }
   input.type = "text";
   input.value = task.title;
   input.maxLength = 200;
@@ -448,13 +495,33 @@ function editTitle(task, label) {
     event.preventDefault();
     const title = input.value.trim();
     if (!title) return;
-    if (title === task.title && due.value === (task.dueBy || "")) return cancel.onclick();
-    await save(tasks => {
+    const destination = Number(category.value);
+    const moving = category.value !== "" && !inCategory(task, destination);
+    if (!moving && title === task.title && due.value === (task.dueBy || "")) return cancel.onclick();
+    const undo = moving ? { message: "Moved to " + category.selectedOptions[0].text + "." } : undefined;
+    const dueBy = due.value || undefined;
+    const saved = await save((tasks, categories) => {
       const item = tasks.find(item => item.id === task.id);
-      item.title = title;
-      if (due.value) item.dueBy = due.value;
-      else delete item.dueBy;
-    }, task.id, ".task-title");
+      requireUnchanged(item);
+      editField(item, task, "title", title);
+      editField(item, task, "dueBy", dueBy);
+      if (moving) {
+        requireUnchanged(item.categoryId === task.categoryId && item.parentId === task.parentId);
+        requireUnchanged(!destination || categories.some(entry => entry.id === destination));
+        moveToCategory(tasks, item, destination);
+      }
+    }, task.id, ".task-title", undo);
+    if (saved && moving) {
+      collapsedCategories.delete(destination);
+      searchCategories.delete(destination);
+      filterTasks();
+      const target = list.querySelector(`li[data-id="${task.id}"] .task-title`);
+      if (target.closest("[hidden]")) {
+        if (task.done) showCompleted = true;
+        resetSearch();
+      }
+      target.focus();
+    }
   };
   editor.prepend(input);
   editor.append(submit, cancel);
@@ -472,11 +539,23 @@ function compareTasks(a, b) {
     (a.position ?? a.id) - (b.position ?? b.id) || a.id - b.id;
 }
 
-function moveTask(items, categoryId, taskId, direction) {
+function moveToCategory(tasks, task, categoryId) {
+  const previousParent = task.parentId;
+  const destination = tasks.filter(item => inCategory(item, categoryId)).sort(compareTasks);
+  delete task.parentId;
+  if (categoryId) task.categoryId = categoryId;
+  else delete task.categoryId;
+  // Preserve the destination's manual order and append within the task's completion group.
+  destination.push(task);
+  destination.forEach((item, index) => { item.position = index; });
+  updateParents(tasks, previousParent);
+}
+
+function moveTask(items, categoryId, taskId, direction, neighborId) {
   const tasks = items.filter(task => inCategory(task, categoryId)).sort(compareTasks);
   const index = tasks.findIndex(task => task.id === taskId);
   const target = tasks[index + direction];
-  if (index < 0 || !target || target.done !== tasks[index].done) return;
+  requireUnchanged(index >= 0 && target && target.id === neighborId && target.done === tasks[index].done);
   [tasks[index], tasks[index + direction]] = [target, tasks[index]];
   tasks.forEach((task, position) => { task.position = position; });
 }
@@ -546,7 +625,11 @@ function renderCategory(category, tasks, renderTask) {
 
   const taskForm = categoryForm("New task in " + name, categoryTaskDrafts.get(id) ?? "", "Add", async title => {
     categoryTaskDrafts.delete(id);
-    if (await save(store => addCategoryTask(store, id, title, taskDue.value))) {
+    const dueBy = taskDue.value;
+    if (await save((tasks, categories) => {
+      requireUnchanged(!id || categories.some(entry => entry.id === id));
+      addCategoryTask(tasks, id, title, dueBy);
+    })) {
       const wasCollapsed = collapsedCategories.delete(id);
       if (search.value) resetSearch();
       else if (wasCollapsed) filterTasks();
@@ -595,7 +678,11 @@ function renderCategory(category, tasks, renderTask) {
   if (categoryNames.has(id) && id) {
     const rename = categoryForm("Category name", categoryNames.get(id), "Save", async name => {
       categoryNames.delete(id);
-      if (await save((_, categories) => { categories.find(item => item.id === id).name = name; })) {
+      if (await save((_, categories) => {
+        const item = categories.find(item => item.id === id);
+        requireUnchanged(item);
+        editField(item, category, "name", name);
+      })) {
         list.querySelector(`[data-category="${id}"] .category-edit`)?.focus();
       } else {
         categoryNames.set(id, name);
@@ -622,7 +709,7 @@ function renderCategory(category, tasks, renderTask) {
         const button = categoryButton(glyph, `Move ${task.title} ${word}`);
         button.classList.add("move-" + word);
         button.disabled = tasks[index + direction]?.done !== task.done;
-        button.onclick = () => save(store => moveTask(store, id, task.id, direction), task.id,
+        button.onclick = () => save(store => moveTask(store, id, task.id, direction, tasks[index + direction]?.id), task.id,
           ".move-" + word);
         arrows.append(button);
       }
@@ -707,7 +794,7 @@ function render() {
     const children = byParent.get(task.id) ?? [];
     function changeTask(action, message, focusId) {
       const undo = { message };
-      return save(store => updateTree(store, task.id, action), focusId, ".task-options", undo);
+      return save(store => updateTree(store, task, action), focusId, ".task-options", undo);
     }
 
     complete.onclick = () => changeTask("toggle", task.done ? "Task reopened." : "Task completed.", task.id);
@@ -774,7 +861,8 @@ function render() {
         for (let item = row; item; item = item.parentElement.closest("li")) {
           ancestors.push(Number(item.dataset.id));
         }
-        if (await save(store => updateTree(store, task.id, "add", value, subDue.value || undefined))) {
+        const dueBy = subDue.value || undefined;
+        if (await save(store => updateTree(store, task, "add", value, dueBy))) {
           ancestors.forEach(id => expanded.add(id));
           collapsedCategories.delete(categoryId);
           resetSearch();
@@ -807,10 +895,7 @@ async function save(operation, focusId, selector = ".task-options", undo) {
   if (saving || loading || !board) return false;
   saving = true;
   try {
-    const next = structuredClone(board);
-    operation(next.tasks, next.categories);
-    if (undo) undo.before = board.tasks;
-    await saveBoard(next);
+    await saveBoard(operation, undo);
     status.textContent = "";
     dismissUndo();
     if (undo) {
@@ -842,7 +927,8 @@ form.onsubmit = async event => {
   const title = field.value.trim();
   if (!title || add.disabled || saving) return;
   const previous = field.value;
-  if (await save(store => addCategoryTask(store, 0, title, quickDue.value)) && field.value === previous) {
+  const dueBy = quickDue.value;
+  if (await save(store => addCategoryTask(store, 0, title, dueBy)) && field.value === previous && quickDue.value === dueBy) {
     field.value = "";
     quickDue.value = "";
     quickDue.oninput();
@@ -1005,7 +1091,8 @@ document.querySelector("#today").onclick = () => selectDay(dayKey(new Date()));
 dayForm.onsubmit = async event => {
   event.preventDefault();
   const title = dayInput.value.trim();
-  if (title && await save(tasks => addCategoryTask(tasks, 0, title, selectedDay))) {
+  const dueBy = selectedDay;
+  if (title && await save(tasks => addCategoryTask(tasks, 0, title, dueBy))) {
     if (dayInput.value.trim() === title) dayInput.value = "";
     dayInput.focus();
   }
@@ -1083,7 +1170,7 @@ function renderCalendar() {
     const check = document.createElement("button");
     check.className = "task-check";
     check.setAttribute("aria-label", (task.done ? "Reopen " : "Complete ") + task.title);
-    check.onclick = () => save(tasks => updateTree(tasks, task.id, "toggle"), null, undefined,
+    check.onclick = () => save(tasks => updateTree(tasks, task, "toggle"), null, undefined,
       { message: task.done ? "Task reopened." : "Task completed." });
     const title = document.createElement("button");
     title.className = "task-title";

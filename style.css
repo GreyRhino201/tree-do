@@ -240,3 +240,25 @@ main { padding-bottom: 5rem; }
   header:has(#view-toggle[aria-expanded=false]) #list-title { flex-basis: 100%; }
   #view-toggle[aria-expanded=false] { margin-right: auto; }
 }
+
+.task-category {
+  display: flex;
+  flex: 1 0 100%;
+  min-width: 0;
+  align-items: center;
+  gap: .55rem;
+  font-size: .85rem;
+}
+.task-category select {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: .3rem .4rem;
+  font: 1rem system-ui, sans-serif;
+  color: inherit;
+  background: white;
+  border: 1px solid #718a7a;
+  border-radius: .5rem;
+}
+.task-category + small { flex-basis: 100%; color: #435c50; }
+#undo-message { overflow-wrap: anywhere; }
