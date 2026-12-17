@@ -16,6 +16,9 @@ let familyId;
 let revision;
 let loading = false;
 let requestNumber = 0;
+let settingsOpen = false;
+let settingsFamily;
+let settingsRequest = 0;
 
 function showFailure(error) {
   notice.textContent = error.message || "Connection failed. Please try again.";
@@ -52,6 +55,9 @@ function clearList() {
   familyId = undefined;
   revision = undefined;
   list.replaceChildren();
+  members = [];
+  setMine(false);
+  quickDue.resetDetails();
   form.reset();
   resetCalendar();
   categoryCreate.reset();
@@ -63,11 +69,11 @@ function clearList() {
   status.textContent = "";
   byId("workspace").hidden = true;
   byId("setup").hidden = true;
-  byId("family").open = false;
+  byId("icons").replaceChildren();
   byId("people").replaceChildren();
   byId("invite").reset();
   byId("invite").hidden = true;
-  byId("family-title").textContent = "Account";
+  byId("family-title").textContent = "Family";
   byId("invitations").replaceChildren();
   setPanel(backupActions, backupToggle, false);
 }
@@ -75,7 +81,7 @@ function clearList() {
 function hasDraft() {
   return field.value || quickDue.value || dayInput.value || categoryCreate.querySelector("input").value ||
     list.querySelector(".title-editor, .category-rename, input:focus") ||
-    [...list.querySelectorAll("input")].some(input => input.value) ||
+    [...list.querySelectorAll("input:not([type=number]), select[aria-label=Repeat], select[aria-label=\"Assign to\"]")].some(input => input.value) ||
     [...categoryTaskDrafts.values()].some(Boolean);
 }
 
@@ -89,7 +95,12 @@ function actionButton(label, callback) {
 
 function displayFamily(data) {
   byId("invite").hidden = !data.owner;
-  byId("family-title").textContent = data.owner ? "Manage family & account" : "Account";
+  byId("family").hidden = false;
+  byId("setup").hidden = true;
+  byId("family-title").textContent = "Family · " + data.name;
+  settingsFamily = data.id;
+  const roster = familyMembers(data);
+  byId("icons").replaceChildren(...roster.map(person => iconEditor(person, data.owner, data.id)));
   const people = byId("people");
   people.replaceChildren();
   for (const person of data.people || []) {
@@ -99,7 +110,7 @@ function displayFamily(data) {
     name.textContent = person.email + (person.id ? "" : " · Pending");
     const button = actionButton(person.id ? "Remove" : "Cancel invite", () => {
       if (person.id && !confirm("Remove " + person.email + " from this family?")) return;
-      loadList("family", { action: person.id ? "remove" : "cancel", target: familyId, label: person.id || person.email });
+      loadList("family", { action: person.id ? "remove" : "cancel", target: data.id, label: person.id || person.email });
     });
     row.append(name, button);
     people.append(row);
@@ -109,6 +120,7 @@ function displayFamily(data) {
 async function loadList(scope, params = {}, background = false) {
   if (saving || loading || !userId) return;
   const switching = scope !== currentList;
+  const autoSetup = !settingsOpen && scope === "family" && !background;
   const discard = !background && board && hasDraft();
   if (discard && !confirm("Discard unsaved edits and continue?")) return;
   const request = ++requestNumber;
@@ -121,9 +133,11 @@ async function loadList(scope, params = {}, background = false) {
     const data = await rpc(scope, params);
     if (request !== requestNumber || !userId) return;
     if (background && (saving || loading || currentList !== scope)) return;
-    const changed = switching || !board || data.id !== familyId || data.revision !== revision;
+    const roster = scope === "family" ? familyMembers(data) : [];
+    const changed = switching || !board || data.id !== familyId || data.revision !== revision ||
+      JSON.stringify(roster) !== JSON.stringify(members);
     if (background && !changed) {
-      if (scope === "family" && !byId("family").open) displayFamily(data);
+
       return;
     }
     // Keep editors intact. Saving will pick up the newer revision.
@@ -138,13 +152,13 @@ async function loadList(scope, params = {}, background = false) {
     byId("retry").hidden = true;
     byId("setup").hidden = Boolean(next);
     if (!next) {
-      const invites = byId("invitations");
-      for (const invitation of data.invitations) {
-        invites.append(actionButton("Join " + invitation.name, () =>
-          loadList("family", { action: "join", target: invitation.id })));
-      }
+      displaySetup(data);
+      if (autoSetup || !settingsOpen) openSettings(data);
       return;
     }
+    members = roster;
+    refreshAssignees();
+    byId("mine").hidden = scope !== "family";
     if (scope === "family") displayFamily(data);
     if (params.action === "invite") {
       byId("invite").reset();
@@ -154,7 +168,9 @@ async function loadList(scope, params = {}, background = false) {
     revision = data.revision;
     board = next;
     byId("list-title").textContent = data.name || "Personal";
-    byId("workspace").hidden = false;
+    byId("workspace").hidden = settingsOpen;
+    byId("backup-section").hidden = false;
+    if (params.action === "create" || params.action === "join") closeSettings();
     add.disabled = exportButton.disabled = importButton.disabled = newCategory.disabled = false;
     if (changed || discard) {
       dismissUndo();
@@ -214,6 +230,10 @@ async function saveBoard(operation, undo) {
     }
     checkSession();
     if (undo) undo.before = base.tasks;
+    if (scope === "family") {
+      members = familyMembers(result);
+      refreshAssignees();
+    }
     revision = result.revision;
     board = payload;
     notice.textContent = "";
@@ -238,7 +258,7 @@ byId("invite").onsubmit = event => {
     notice.textContent = "You’re already the owner.";
     return;
   }
-  loadList("family", { action: "invite", target: familyId, label });
+  loadList("family", { action: "invite", target: settingsFamily, label });
 };
 byId("copy-url").onclick = async () => {
   try {
@@ -271,6 +291,7 @@ byId("verify").onsubmit = async event => {
 };
 byId("logout").onclick = async () => {
   if (saving || loading || (hasDraft() && !confirm("Discard unsaved edits and sign out?"))) return;
+  await disablePush(true);
   const { error } = await auth.signOut({ scope: "local" });
   if (error) showFailure(error);
 };
@@ -279,6 +300,8 @@ auth.onAuthStateChange((event, session) => {
   if (event !== "INITIAL_SESSION" && session?.user.id === userId) return;
   if (userId && userId !== session?.user.id) {
     requestNumber++;
+    settingsOpen = false;
+    byId("settings-page").hidden = true;
     clearList();
     currentList = "personal";
     byId("create-family").reset();
@@ -295,7 +318,7 @@ auth.onAuthStateChange((event, session) => {
   userId = session?.user.id;
   byId("account").hidden = Boolean(userId);
   byId("login").hidden = Boolean(userId);
-  byId("family").hidden = byId("lists").hidden = !userId;
+  byId("lists").hidden = !userId || settingsOpen;
   byId("identity").textContent = session?.user.email || "";
   notice.textContent = "";
   if (userId) setTimeout(() => loadList("personal"), 0);
@@ -306,8 +329,193 @@ auth.onAuthStateChange((event, session) => {
 });
 
 function refreshVisible() {
-  if (userId && board && !document.hidden && !saving && !loading) loadList(currentList, {}, true);
+  if (!settingsOpen && userId && board && !document.hidden && !saving && !loading) loadList(currentList, {}, true);
 }
 setInterval(refreshVisible, 30000);
 document.addEventListener("visibilitychange", refreshVisible);
 window.addEventListener("online", refreshVisible);
+
+function refreshAssignees() {
+  quickDue.populate();
+  calendarDetails.populate();
+}
+
+function familyMembers(data) {
+  return (data.members || []).map(person => ({
+    ...person, email: data.people?.find(entry => entry.id === person.id)?.email
+  }));
+}
+
+function iconEditor(person, owner, target) {
+  const editor = document.createElement("form");
+  editor.className = "icon-editor";
+  const name = document.createElement("strong");
+  name.textContent = person.id === userId ? "Your icon" : person.email || "Family member";
+  let preview = memberIcon(person);
+  editor.append(name, preview);
+  if (!owner && person.id !== userId) return editor;
+  const letter = document.createElement("input");
+  letter.type = "text";
+  letter.maxLength = 1;
+  letter.required = true;
+  letter.pattern = "[A-Za-z]";
+  letter.value = person.letter;
+  letter.setAttribute("aria-label", "Icon letter");
+  const colour = document.createElement("input");
+  colour.type = "color";
+  colour.value = person.colour;
+  colour.setAttribute("aria-label", "Icon colour");
+  const submit = document.createElement("button");
+  submit.textContent = "Save";
+  editor.append(letter, colour, submit);
+  editor.oninput = () => {
+    const next = memberIcon({ letter: letter.value.toUpperCase(), colour: colour.value });
+    preview.replaceWith(next);
+    preview = next;
+    submit.textContent = "Save";
+  };
+  editor.onsubmit = async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      const data = await rpc("family", { action: "icon", target, label: person.id,
+        payload: { letter: letter.value.toUpperCase(), colour: colour.value } });
+      if (target === familyId && currentList === "family") {
+        members = familyMembers(data);
+        refreshAssignees();
+        if (!hasDraft()) render();
+      }
+      submit.textContent = "Saved";
+    } catch (error) { showFailure(error); }
+    finally { submit.disabled = false; }
+  };
+  return editor;
+}
+
+function displaySetup(data) {
+  byId("family").hidden = true;
+  byId("setup").hidden = false;
+  const invites = byId("invitations");
+  invites.replaceChildren();
+  for (const invitation of data.invitations || []) {
+    invites.append(actionButton("Join " + invitation.name, () =>
+      loadList("family", { action: "join", target: invitation.id })));
+  }
+}
+
+async function openSettings(existing) {
+  const request = ++settingsRequest;
+  settingsOpen = true;
+  byId("lists").hidden = byId("workspace").hidden = true;
+  byId("settings-page").hidden = false;
+  byId("backup-section").hidden = !board;
+  byId("backup-toggle").textContent = currentList === "family" ? "Family backups" : "Personal backups";
+  byId("family").hidden = byId("setup").hidden = true;
+  byId("settings-back").focus();
+  if (window.scrollY) window.scrollTo(0, 0);
+  loadPushSettings();
+  try {
+    const data = existing || await rpc("family");
+    if (!settingsOpen || request !== settingsRequest) return;
+    if (data.id) displayFamily(data);
+    else displaySetup(data);
+  } catch (error) { showFailure(error); }
+}
+
+function closeSettings() {
+  settingsRequest++;
+  settingsOpen = false;
+  byId("settings-page").hidden = true;
+  byId("lists").hidden = false;
+  byId("workspace").hidden = !board;
+  if (!board && !loading) loadList("personal");
+  byId("settings-toggle").focus();
+}
+byId("settings-toggle").onclick = () => openSettings();
+byId("settings-back").onclick = closeSettings;
+
+const pushOptions = byId("push-options");
+const pushInfo = byId("push-info");
+let pushKey;
+let pushRegistration;
+function setPushState(enabled) {
+  byId("push-enable").textContent = enabled ? "Save preferences" : "Enable notifications";
+  byId("push-off").hidden = byId("push-test").hidden = !enabled;
+}
+
+async function loadPushSettings() {
+  pushOptions.hidden = true;
+  if (!("serviceWorker" in navigator && "PushManager" in window && "Notification" in window)) {
+    pushInfo.textContent = "On iPhone or iPad, add Tree Do to your Home Screen and open it there. Otherwise use a browser with Web Push.";
+    return;
+  }
+  pushInfo.textContent = "Checking this device…";
+  try {
+    pushRegistration = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((_, reject) => setTimeout(() => reject(Error("The app isn’t ready for notifications. Reload and try again.")), 8000))
+    ]);
+    const subscription = await pushRegistration.pushManager.getSubscription();
+    const data = await rpc("device", { subscription });
+    pushKey = data.key;
+    if (!pushKey) throw Error("Notification setup is pending.");
+    const fields = pushOptions.elements;
+    pushOptions.reset();
+    if (data.enabled) {
+      fields.reminders.checked = data.prefs.reminders;
+      fields.assignments.checked = data.prefs.assignments;
+      fields.digest.checked = Boolean(data.prefs.summary);
+      fields.summary.value = data.prefs.summary || "08:00";
+    }
+    setPushState(data.enabled);
+    pushInfo.textContent = data.enabled ? "Notifications are on for this device." : "Notifications are off on this device.";
+    pushOptions.hidden = false;
+  } catch (error) { pushInfo.textContent = error.message; }
+}
+
+pushOptions.onsubmit = async event => {
+  event.preventDefault();
+  const fields = pushOptions.elements;
+  if (fields.digest.checked && !fields.summary.value) return fields.summary.focus();
+  byId("push-enable").disabled = true;
+  try {
+    if (Notification.permission !== "granted" && await Notification.requestPermission() !== "granted") {
+      throw Error("Allow Tree Do notifications in your device settings to continue.");
+    }
+    const manager = pushRegistration.pushManager;
+    const subscription = await manager.getSubscription() || await manager.subscribe({
+      userVisibleOnly: true, applicationServerKey: pushKey
+    });
+    const prefs = { reminders: fields.reminders.checked, assignments: fields.assignments.checked,
+      summary: fields.digest.checked ? fields.summary.value : null };
+    await rpc("device", { action: "enable", subscription, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, prefs });
+    setPushState(true);
+    pushInfo.textContent = "Saved for this device. Tap Test to check delivery.";
+  } catch (error) { pushInfo.textContent = error.message; }
+  finally { byId("push-enable").disabled = false; }
+};
+
+async function disablePush(signingOut = false) {
+  if (!("serviceWorker" in navigator && "PushManager" in window)) return;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration(appUrl);
+    const subscription = await registration?.pushManager.getSubscription();
+    if (subscription) {
+      const json = subscription.toJSON();
+      await subscription.unsubscribe();
+      await rpc("device", { action: "disable", subscription: json });
+    }
+    setPushState(false);
+    pushInfo.textContent = "Notifications are off on this device.";
+  } catch (error) {
+    if (!signingOut) pushInfo.textContent = error.message;
+  }
+}
+byId("push-off").onclick = () => disablePush();
+byId("push-test").onclick = async () => {
+  try {
+    const subscription = await pushRegistration.pushManager.getSubscription();
+    await rpc("device", { action: "test", subscription });
+    pushInfo.textContent = "Test queued. Allow up to a minute for delivery.";
+  } catch (error) { pushInfo.textContent = error.message; }
+};

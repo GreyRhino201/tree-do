@@ -18,7 +18,7 @@ async function client(t, id, server) {
     url: "https://tree.test/", runScripts: "outside-only", pretendToBeVisual: true
   });
   t.after(() => window.close());
-  const session = { user: { id }, access_token: id };
+  const session = { user: { id: id.repeat(8) + "-1111-4111-8111-111111111111" }, access_token: id };
   window.TreeAuth = { AuthClient: class {
     getSession() { return { data: { session } }; }
     onAuthStateChange(callback) { callback("INITIAL_SESSION", session); }
@@ -131,4 +131,78 @@ test("stale deletion and backup restore cannot remove a new subtask", async t =>
   await file.onchange();
   assert.equal(server.writes, 1);
   assert.equal(server.data.board.tasks[1].title, "Get pasta");
+});
+
+test("repeat advances through leap day, retains member and reminder and can be undone", async t => {
+  const server = shared();
+  const id = "aaaaaaaa-1111-4111-8111-111111111111";
+  server.data.members = [{ id, letter: "A", colour: "#126548" }];
+  const a = await client(t, "a", server);
+  a("#quick-add .quiet-button").click();
+  a("#quick-add input[type=date]").value = "2096-01-31";
+  a("#quick-add select[aria-label=Repeat]").value = "month";
+  a("#quick-add input[type=time]").value = "07:45";
+  a("#quick-add .member-choices button").click();
+  add(a, "Change filter");
+  await until(() => a("#tasks time"));
+  assert.equal(a("#tasks .member-icon").textContent, "A");
+  a(".task-check").click();
+  await until(() => a("#tasks time").dateTime === "2096-02-29");
+  a(".task-check").click();
+  await until(() => a("#tasks time").dateTime === "2096-03-31");
+  const task = server.data.board.tasks[0];
+  assert.equal(task.assignee, id);
+  assert.equal(task.done, false);
+  assert.equal(task.remind, "07:45");
+  a("#undo").click();
+  await until(() => a("#tasks time").dateTime === "2096-02-29");
+  a("#settings-toggle").click();
+  await until(() => !a("#settings-page").hidden);
+  assert.equal(a("#workspace").hidden, true);
+  a("#settings-back").click();
+  assert.equal(a("#workspace").hidden, false);
+});
+
+test("completion records the member and My tasks keeps assigned subtasks visible", async t => {
+  const server = shared();
+  const id = "aaaaaaaa-1111-4111-8111-111111111111";
+  server.data.members = [{ id, letter:"A", colour:"#996644" }];
+  server.data.board.tasks = [
+    {id:1,title:"House",done:false},
+    {id:2,title:"Vacuum",parentId:1,assignee:id,done:false},
+    {id:3,title:"Dust",parentId:1,done:false}
+  ];
+  const a = await client(t,"a",server);
+  a("#mine").click();
+  assert.equal(a(".task-branch").hidden,false);
+  assert.equal(a("li[data-id='3']").hidden,true);
+  a("li[data-id='2'] .task-check").click();
+  await until(() => !a("#undo-bar").hidden);
+  assert.equal(server.data.board.tasks[1].completedBy,id);
+  assert.equal(server.data.board.tasks[0].done,false);
+});
+
+test("calendar entry saves recurrence, reminder and assignment on the selected day", async t => {
+  const server = shared();
+  const id = "aaaaaaaa-1111-4111-8111-111111111111";
+  server.data.members = [{ id, letter: "A", colour: "#126548" }];
+  const a = await client(t, "a", server);
+  a("#view-toggle").click();
+  a("#days button").click();
+  a("#day-add .quiet-button").click();
+  a("#day-add input[type=text]").value = "Bins";
+  a("#day-add select[aria-label=Repeat]").value = "week";
+  a("#day-add input[type=number]").value = "2";
+  a("#day-add input[type=time]").value = "19:00";
+  a("#day-add select[aria-label='Reminder day']").selectedIndex = 1;
+  a("#day-add .member-choices button").click();
+  a("#day-add").requestSubmit();
+  await until(() => a("#agenda .member-icon"));
+  const task = server.data.board.tasks[0];
+  assert.ok(task.dueBy.endsWith("-01"));
+  assert.equal(task.assignee, id);
+  assert.equal(task.repeat, "week");
+  assert.equal(task.every, 2);
+  assert.equal(task.early, true);
+  assert.equal(task.remind, "19:00");
 });

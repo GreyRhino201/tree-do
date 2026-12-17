@@ -1,4 +1,4 @@
-const cacheName = "tree-do-shell-v23";
+const cacheName = "tree-do-shell-v24";
 const shell = ["./", "./index.html", "./style.css", "./app.js", "./family.js", "./vendor/auth.js", "./manifest.webmanifest",
   "./icon-180.png", "./icon-192.png", "./icon-512.png"];
 
@@ -35,4 +35,21 @@ self.addEventListener("fetch", event => {
     event.respondWith(caches.open(cacheName).then(async cache =>
       await cache.match(event.request) || fetch(event.request)));
   }
+});
+
+self.addEventListener("push", event => {
+  const { message, id } = event.data.json();
+  event.waitUntil(self.registration.showNotification("Tree Do", {
+    body: message, tag: id, icon: "./icon-192.png"
+  }));
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window" });
+    const existing = windows.find(client => client.url.startsWith(self.registration.scope));
+    if (existing) return existing.focus();
+    return self.clients.openWindow(self.registration.scope);
+  })());
 });
