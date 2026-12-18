@@ -12,6 +12,11 @@ const appUrl = new URL("./", location.href).href;
 const notice = byId("connection");
 const loadStatus = byId("load-status");
 let currentList = "personal";
+// In My Day, board remains the private list. Keep the shared snapshot separate.
+let dayFamily;
+function sourceBoard(scope) {
+  return currentList === "day" && scope === "family" ? dayFamily.board : board;
+}
 let userId;
 let familyId;
 let revision;
@@ -57,7 +62,9 @@ function clearList() {
   revision = undefined;
   list.replaceChildren();
   members = [];
-  setMine(false);
+  dayFamily = undefined;
+  planning = false;
+  resetFilters();
   closeTaskDialog();
   resetCalendar();
   categoryCreate.reset();
@@ -115,10 +122,16 @@ function displayFamily(data) {
   }
 }
 
-async function loadList(scope, params = {}, background = false) {
+function updateTabs() {
+  for (const tab of byId("lists").querySelectorAll("button")) {
+    const active = settingsOpen ? "settings-toggle" : currentList + "-list";
+    tab.setAttribute("aria-pressed", String(tab.id === active));
+  }
+}
+
+async function loadList(scope, params = {}, background = false, navigate = false) {
   if (saving || loading || !userId) return;
   const switching = scope !== currentList;
-  const autoSetup = !settingsOpen && scope === "family" && !background;
   const discard = !background && board && hasDraft();
   if (discard && !confirm("Discard unsaved edits and continue?")) return;
   const request = ++requestNumber;
@@ -128,34 +141,35 @@ async function loadList(scope, params = {}, background = false) {
     loadStatus.hidden = false;
   }
   try {
-    const data = await rpc(scope, params);
+    const [data, shared] = scope === "day"
+      ? await Promise.all([rpc("personal"), rpc("family")])
+      : [await rpc(scope, params)];
     if (request !== requestNumber || !userId) return;
     if (background && (saving || loading || currentList !== scope)) return;
-    const roster = scope === "family" ? familyMembers(data) : [];
+    const roster = scope === "personal" ? [] : familyMembers(shared || data);
     const changed = switching || !board || data.id !== familyId || data.revision !== revision ||
+      shared?.revision !== dayFamily?.revision || shared?.id !== dayFamily?.id ||
       JSON.stringify(roster) !== JSON.stringify(members);
-    if (background && !changed) {
-
-      return;
-    }
+    if (background && !changed) return;
     // Keep editors intact. Saving will pick up the newer revision.
     if (background && board && data.board && hasDraft()) return;
     const next = data.board && readBackup(JSON.stringify({ ...data.board, version: 2 }));
+    const nextFamily = shared?.board ? { id: shared.id, revision: shared.revision,
+      board: readBackup(JSON.stringify({ ...shared.board, version: 2 })) } : undefined;
     if (discard || switching || !data.board || data.id !== familyId) clearList();
+    dayFamily = nextFamily;
     currentList = scope;
-    for (const name of ["personal", "family"]) {
-      byId(name + "-list").setAttribute("aria-pressed", String(scope === name));
-    }
+    updateTabs();
     notice.textContent = "";
     byId("retry").hidden = true;
     byId("setup").hidden = Boolean(next);
     if (!next) {
       displaySetup(data);
-      if (autoSetup || !settingsOpen) openSettings(data);
+      if (navigate || !settingsOpen) openSettings(data);
       return;
     }
     members = roster;
-    refreshAssignees();
+    configureFilters();
     if (scope === "family") displayFamily(data);
     if (params.action === "invite") {
       byId("invite").reset();
@@ -164,10 +178,13 @@ async function loadList(scope, params = {}, background = false) {
     familyId = data.id;
     revision = data.revision;
     board = next;
-    byId("list-title").textContent = data.name || "Personal";
+    byId("list-title").textContent = scope === "day" ? "My Day" : data.name || "Personal";
+    byId("day-tools").hidden = scope !== "day";
+    viewToggle.hidden = newCategory.hidden = scope === "day";
+    add.title = scope === "day" ? "New personal task" : "New task";
     byId("workspace").hidden = settingsOpen;
     byId("backup-section").hidden = false;
-    if (params.action === "create" || params.action === "join") closeSettings();
+    if ((navigate && settingsOpen) || params.action === "create" || params.action === "join") closeSettings();
     add.disabled = exportButton.disabled = importButton.disabled = newCategory.disabled = false;
     if (changed || discard) {
       dismissUndo();
@@ -186,14 +203,15 @@ async function loadList(scope, params = {}, background = false) {
 
 // Replay the user's operation, never a stale copy of the entire list.
 // Only retry explicit revision conflicts: a timeout might have committed.
-async function saveBoard(operation, undo) {
+async function saveBoard(operation, undo, scope) {
   const request = ++requestNumber;
-  const scope = currentList;
-  const target = familyId;
-  const original = board;
-  const initialRevision = revision;
+  const view = currentList;
+  const sharedDay = view === "day" && scope === "family";
+  const target = sharedDay ? dayFamily.id : familyId;
+  const original = sourceBoard(scope);
+  const initialRevision = sharedDay ? dayFamily.revision : revision;
   function checkSession() {
-    if (request !== requestNumber || scope !== currentList || target !== familyId || !userId) {
+    if (request !== requestNumber || view !== currentList || target !== (sharedDay ? dayFamily?.id : familyId) || !userId) {
       throw Error("Account changed. Please refresh.");
     }
   }
@@ -212,7 +230,7 @@ async function saveBoard(operation, undo) {
     }
 
     const next = structuredClone(base);
-    operation(next.tasks, next.categories, base !== original);
+    operation(next.tasks, next.categories, base !== original, next);
     const payload = readBackup(JSON.stringify({ ...next, version: 2 }));
     const args = { expected, payload };
     if (scope === "family") Object.assign(args, { action: "save", target });
@@ -227,13 +245,16 @@ async function saveBoard(operation, undo) {
       continue;
     }
     checkSession();
-    if (undo) undo.before = base.tasks;
+    if (undo) Object.assign(undo, { before: base.tasks, scope });
     if (scope === "family") {
       members = familyMembers(result);
-      refreshAssignees();
+      configureFilters();
     }
-    revision = result.revision;
-    board = payload;
+    if (sharedDay) dayFamily = { id: target, revision: result.revision, board: payload };
+    else {
+      revision = result.revision;
+      board = payload;
+    }
     notice.textContent = "";
     byId("retry").hidden = true;
     return;
@@ -241,8 +262,17 @@ async function saveBoard(operation, undo) {
   throw Error("This list is busy. Your change wasn’t saved. Try saving again.");
 }
 
-byId("personal-list").onclick = () => loadList("personal");
-byId("family-list").onclick = byId("refresh-invites").onclick = () => loadList("family");
+for (const scope of ["personal", "family", "day"]) {
+  byId(scope + "-list").onclick = () => {
+    if (settingsOpen && scope === currentList && board) {
+      closeSettings();
+      refreshVisible();
+      return;
+    }
+    loadList(scope, {}, false, true);
+  };
+}
+byId("refresh-invites").onclick = () => loadList("family");
 byId("retry").onclick = () => loadList(currentList);
 byId("create-family").onsubmit = event => {
   event.preventDefault();
@@ -317,7 +347,8 @@ auth.onAuthStateChange((event, session) => {
   loadStatus.hidden = !userId;
   byId("account").hidden = Boolean(userId);
   byId("login").hidden = Boolean(userId);
-  byId("lists").hidden = !userId || settingsOpen;
+  byId("lists").hidden = !userId;
+  updateTabs();
   byId("identity").textContent = session?.user.email || "";
   notice.textContent = "";
   if (userId) setTimeout(() => loadList("personal"), 0);
@@ -333,13 +364,6 @@ function refreshVisible() {
 setInterval(refreshVisible, 30000);
 document.addEventListener("visibilitychange", refreshVisible);
 window.addEventListener("online", refreshVisible);
-
-function refreshAssignees() {
-  const me = members.find(person => person.id === userId);
-  const mine = byId("mine");
-  mine.hidden = !me;
-  mine.replaceChildren(...(me ? [memberIcon(me)] : []));
-}
 
 function familyMembers(data) {
   return (data.members || []).map(person => ({
@@ -383,7 +407,7 @@ function iconEditor(person, owner, target) {
         payload: { letter: letter.value.toUpperCase(), colour: colour.value } });
       if (target === familyId && currentList === "family") {
         members = familyMembers(data);
-        refreshAssignees();
+        configureFilters();
         if (!hasDraft()) render();
       }
       submit.textContent = "Saved";
@@ -407,10 +431,12 @@ function displaySetup(data) {
 
 async function openSettings(existing) {
   const request = ++settingsRequest;
+  closeFilters();
   settingsOpen = true;
-  byId("lists").hidden = byId("workspace").hidden = true;
+  updateTabs();
+  byId("workspace").hidden = true;
   byId("settings-page").hidden = false;
-  byId("backup-section").hidden = !board;
+  byId("backup-section").hidden = !board || currentList === "day";
   byId("backup-label").textContent = currentList === "family" ? "Family backups" : "Personal backups";
   byId("family").hidden = byId("setup").hidden = true;
   byId("family-loading").hidden = false;
@@ -419,7 +445,6 @@ async function openSettings(existing) {
     const panel = byId(toggle.getAttribute("aria-controls"));
     setPanel(panel, toggle, Boolean(existing && panel.id === "family-panel"));
   }
-  byId("settings-back").focus({ preventScroll: true });
   if (window.scrollY) window.scrollTo(0, 0);
   loadPushSettings();
   try {
@@ -437,13 +462,13 @@ function closeSettings() {
   settingsRequest++;
   settingsOpen = false;
   byId("settings-page").hidden = true;
-  byId("lists").hidden = false;
+  updateTabs();
   byId("workspace").hidden = !board;
-  if (!board && !loading) loadList("personal");
-  byId("settings-toggle").focus();
+  if (window.scrollY) window.scrollTo(0, 0);
 }
-byId("settings-toggle").onclick = () => openSettings();
-byId("settings-back").onclick = closeSettings;
+byId("settings-toggle").onclick = () => {
+  if (!settingsOpen && !loading) openSettings();
+};
 
 const pushOptions = byId("push-options");
 const pushInfo = byId("push-info");

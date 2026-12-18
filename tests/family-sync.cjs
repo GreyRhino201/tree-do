@@ -26,8 +26,16 @@ async function client(t, id, server) {
   Object.assign(window, {
     structuredClone, AbortSignal, confirm: () => true, matchMedia: () => ({ matches: true }),
     fetch: async (url, options) => {
-      if (url.endsWith("_personal")) return Response.json({ revision: 0, board: { tasks: [], categories: [] } });
       const args = JSON.parse(options.body);
+      if (url.endsWith("_personal")) {
+        const personal = server.private[id] ??= { revision: 0, board: { tasks: [], categories: [] } };
+        if (args.payload) {
+          if (args.expected !== personal.revision) return new Response(null, { status: 409 });
+          personal.revision++;
+          personal.board = args.payload;
+        }
+        return Response.json(personal);
+      }
       if (args.action === "save") {
         assert.equal(args.target, server.data.id);
         server.writes++;
@@ -55,7 +63,7 @@ async function client(t, id, server) {
 
 function shared() {
   return { data: { id: "shared", name: "Shared", revision: 0, board: { tasks: [], categories: [] } },
-    conflicts: 0, writes: 0 };
+    private: {}, conflicts: 0, writes: 0 };
 }
 
 function add(find, title) {
@@ -165,7 +173,7 @@ test("repeat advances through leap day, retains member and reminder and can be u
   a("#settings-toggle").click();
   await until(() => !a("#settings-page").hidden);
   assert.equal(a("#workspace").hidden, true);
-  a("#settings-back").click();
+  a("#family-list").click();
   assert.equal(a("#workspace").hidden, false);
 });
 
@@ -295,4 +303,122 @@ test("category popup adds a task and the editor can move it", async t => {
   assert.equal(a('[data-category="2"] .task-title').textContent, "Plant herbs");
   assert.equal(server.data.board.tasks.length, 1);
   assert.equal(server.data.board.tasks[0].categoryId, 2);
+});
+
+function select(find, selector, value) {
+  const box = find(selector);
+  box.value = value;
+  box.dispatchEvent(new box.ownerDocument.defaultView.Event("change", { bubbles: true }));
+}
+
+async function myDay(find) {
+  find("#day-list").click();
+  await until(() => !find("#day-tools").hidden);
+}
+
+test("My Day keeps identical personal and family IDs separate through edits, completion and undo", async t => {
+  const server = shared();
+  const id = "aaaaaaaa-1111-4111-8111-111111111111";
+  const today = new Date();
+  const dueBy = [today.getFullYear(), String(today.getMonth()+1).padStart(2,"0"), String(today.getDate()).padStart(2,"0")].join("-");
+  server.data.members = [{ id, letter: "A", colour: "#126548" }];
+  server.data.board.tasks = [
+    { id: 1, title: "Shared task", done: false, dueBy, assignee: id },
+    { id: 2, title: "Unassigned", done: false, dueBy }
+  ];
+  server.private.a = { revision: 0, board: { tasks: [
+    { id: 1, title: "Private", done: false, dueBy: "2001-02-03" },
+    { id: 2, title: "Later", done: false, dueBy: "2099-12-31" },
+    { id: 3, title: "Finished", done: true, dueBy }
+  ], categories: [] } };
+  const a = await client(t, "a", server);
+  await myDay(a);
+  assert.equal(a("#tasks ul").children.length, 2);
+  assert.ok(a('[data-scope=personal][data-id="1"]'));
+  a("[data-scope=family] .task-title").click();
+  a("#task-priority").value = "Urgent";
+  a(".title-editor").requestSubmit();
+  await until(() => !a(".title-editor"));
+  assert.equal(server.data.board.tasks[0].priority, "Urgent");
+  a("[data-scope=family] .task-check").click();
+  await until(() => !a("#undo-bar").hidden);
+  assert.equal(server.data.board.tasks[0].completedBy, id);
+  a("#undo").click();
+  await until(() => a("#undo-bar").hidden);
+  assert.equal(server.data.board.tasks[0].done, false);
+  assert.equal(server.private.a.revision, 0);
+  add(a, "Only me");
+  await until(() => !a(".title-editor"));
+  assert.equal(server.private.a.board.tasks.at(-1).dueBy, dueBy);
+  assert.equal(server.data.board.tasks.length, 2);
+  assert.equal(server.data.board.myDay, undefined);
+});
+
+test("daily picks sync privately, expire, and do not alter the family task", async t => {
+  const server = shared();
+  server.data.board.tasks = [{ id: 1, title: "Garden", done: false }];
+  const a = await client(t, "a", server);
+  await myDay(a);
+  a("#plan-day").click();
+  a(".day-pick").click();
+  await until(() => a('.day-pick[aria-pressed="true"]'));
+  assert.equal(server.writes, 0);
+  assert.deepEqual(server.private.a.board.myDay.picks, ["shared/1"]);
+  const b = await client(t, "b", server);
+  await myDay(b);
+  assert.equal(b("#tasks li"), null);
+  const same = await client(t, "a", server);
+  await myDay(same);
+  assert.ok(same("#tasks li"));
+  server.private.a.board.myDay.date = "2001-01-01";
+  server.private.a.revision++;
+  same("#day-list").click();
+  await until(() => !same("#tasks li"));
+  assert.equal(server.writes, 0);
+});
+
+test("priority sorting is temporary and combined filters reveal matching subtasks", async t => {
+  const server = shared();
+  server.data.board.tasks = [
+    { id: 1, title: "Zebra", priority: "Low", done: false },
+    { id: 2, title: "Apple", priority: "Urgent", done: false },
+    { id: 3, title: "Nested", parentId: 1, priority: "High", dueBy: "2001-01-01", done: false }
+  ];
+  const a = await client(t, "a", server);
+  a(".category-fold").click();
+  a("#filter-toggle").click();
+  select(a, "#sort-order", "priority");
+  assert.equal(a("#tasks li").dataset.id, "2");
+  select(a, "#priority-filter", "High");
+  select(a, "#due-filter", "late");
+  assert.equal(a(".category-tasks").hidden, false);
+  assert.equal(a("#branch-1").hidden, false);
+  assert.equal(a('li[data-id="2"]').hidden, true);
+  assert.equal(a('li[data-id="3"]').hidden, false);
+  a("#filter-reset").click();
+  assert.equal(a(".category-tasks").hidden, true);
+  assert.equal(a("#tasks li").dataset.id, "1");
+  assert.equal(a('li[data-id="2"]').hidden, false);
+  assert.equal(server.writes, 0);
+});
+
+test("Settings keeps the tab bar and gives the active underline back to each list", async t => {
+  const a = await client(t, "a", shared());
+  function active(id) {
+    assert.equal(a("#lists").hidden, false);
+    assert.equal(a("#lists").querySelectorAll('[aria-pressed=true]').length, 1);
+    assert.equal(a("#lists [aria-pressed=true]").id, id);
+  }
+  for (const tab of ["personal-list", "day-list", "family-list"]) {
+    a("#settings-toggle").click();
+    active("settings-toggle");
+    assert.equal(a("#settings-page h1").textContent, "Settings");
+    a("#shortcuts-toggle").click();
+    a("#settings-toggle").click();
+    assert.equal(a("#shortcuts").hidden, false);
+    a("#" + tab).click();
+    await until(() => a("#settings-page").hidden);
+    active(tab);
+    assert.equal(a("#workspace").hidden, false);
+  }
 });

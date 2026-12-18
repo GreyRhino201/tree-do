@@ -33,7 +33,7 @@
         </div>
       </form>
     </section>
-    <nav id="lists" aria-label="Task lists" hidden>
+    <nav id="lists" aria-label="Main navigation" hidden>
       <button id="personal-list" type="button" aria-pressed="true">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="7.5" r="4"/>
@@ -48,7 +48,14 @@
         </svg>
         Family
       </button>
-      <button type="button" id="settings-toggle" aria-label="Settings" aria-controls="settings-page">
+      <button id="day-list" type="button" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+        </svg>
+        My Day
+      </button>
+      <button type="button" id="settings-toggle" aria-pressed="false" aria-label="Settings" aria-controls="settings-page">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M10 2h4l.6 2.5 2.8 1.6 2.5-.7 2 3.5-1.9 1.8v2.6l1.9 1.8-2 3.5-2.5-.7-2.8 1.6L14 22h-4l-.6-2.5-2.8-1.6-2.5.7-2-3.5L4 13.3v-2.6L2.1 8.9l2-3.5 2.5.7 2.8-1.6z"/>
           <circle cx="12" cy="12" r="3.5"/>
@@ -75,7 +82,31 @@
             <path class="list-symbol" d="M4 6h.25M4 12h.25M4 18h.25M9 6h11M9 12h11M9 18h11"/>
           </svg>
         </button>
-        <button id="mine" type="button" aria-label="My tasks" title="Show my tasks" aria-pressed="false" hidden></button>
+        <button id="filter-toggle" type="button" aria-label="Sort and filter" title="Sort and filter" aria-expanded="false" aria-controls="filters">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <path d="M3 6h18M6 12h12M10 18h4"/>
+          </svg>
+        </button>
+        <form id="filters" aria-label="Sort and filter" hidden>
+          <div><strong>Sort &amp; filter</strong><button class="quiet-button" type="button" id="filter-reset">Reset</button></div>
+          <label>Sort by<select id="sort-order">
+            <option value="">Manual order</option><option value="priority">Priority</option>
+            <option value="due">Due date</option><option value="name">Name A–Z</option>
+          </select></label>
+          <label>Priority<select id="priority-filter">
+            <option value="">All priorities</option><option>Urgent</option><option>High</option>
+            <option>Medium</option><option>Low</option><option value="none">No priority</option>
+          </select></label>
+          <label>Due<select id="due-filter">
+            <option value="">Any date</option><option value="late">Overdue</option>
+            <option value="today">Today</option><option value="week">Next 7 days</option><option value="none">No date</option>
+          </select></label>
+          <label id="source-row" hidden>List<select id="source-filter">
+            <option value="">Both lists</option><option value="personal">Personal</option><option value="family">Family</option>
+          </select></label>
+          <label id="mine-row" hidden>Assigned to me<input type="checkbox" id="mine"></label>
+          <button type="submit">Done</button>
+        </form>
       </header>
       <p id="status" role="status"></p>
       <p id="update-notice" hidden>
@@ -106,6 +137,10 @@
           <button id="completed-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="tasks" hidden></button>
         </div>
         <p id="search-status" role="status" hidden>No matching tasks.</p>
+        <div id="day-tools" hidden>
+          <span id="day-summary"></span>
+          <button class="quiet-button" type="button" id="plan-day" aria-pressed="false">Choose tasks</button>
+        </div>
         <div id="tasks" aria-label="Tasks"></div>
         <button id="new-category" class="quiet-button" type="button" aria-expanded="false" aria-controls="category-create" disabled>+ New category</button>
         <form id="category-create" class="row category-form" hidden>
@@ -119,10 +154,7 @@
       </div>
     </div>
     <section id="settings-page" hidden>
-      <header>
-        <button id="settings-back" type="button" aria-label="Back to tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
-        <h1>Settings</h1>
-      </header>
+      <header><h1>Settings</h1></header>
       <section id="appearance" aria-labelledby="appearance-heading">
         <h2 id="appearance-heading">Appearance <span id="theme-name" role="status"></span></h2>
         <h3 id="light-heading">Light</h3>
@@ -194,6 +226,8 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l2 2 3-4M12 6h9M4 12l2 2 3-4M12 13h9M4 19l2 2 3-4M12 20h9"/></svg>Task shortcuts
         </button>
         <section class="tips" id="shortcuts" hidden>
+          <p>My Day includes overdue and due-today tasks from Personal and family tasks assigned to you. Choose tasks adds extra picks until midnight. New tasks here go to Personal.</p>
+          <p>Set a priority when adding or editing a task. Use the filter icon to sort by priority, date or name without changing the saved order.</p>
           <p>Tap + to add a task. You can assign a family member or set a due date, repeat schedule and reminder. Tap a task to change them. Completing a repeating task advances it to its next upcoming date.</p>
           <p>Swipe right to complete or reopen. Swipe left or tap ⋯ for actions. Tap a title to edit its name, due date or category. Moving a task moves its subtasks too. Use + beside a task to add a subtask.</p>
           <p>Press / to search and Escape to clear. Search includes completed tasks.</p>
@@ -201,7 +235,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.16</span>
+        <span class="app-version">v1.17</span>
       </footer>
     </section>
   </main>

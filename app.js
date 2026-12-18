@@ -22,7 +22,16 @@ let undoTimer;
 let closeOpenRow;
 let board;
 let members = [];
-let mineOnly = false;
+let planning = false;
+const priorities = ["Low", "Medium", "High", "Urgent"];
+const filters = document.querySelector("#filters");
+const filterToggle = document.querySelector("#filter-toggle");
+const sortOrder = document.querySelector("#sort-order");
+const priorityFilter = document.querySelector("#priority-filter");
+const dueFilter = document.querySelector("#due-filter");
+const sourceFilter = document.querySelector("#source-filter");
+const mine = document.querySelector("#mine");
+const planButton = document.querySelector("#plan-day");
 let saving = false;
 const expanded = new Set();
 const categoryNames = new Map();
@@ -61,6 +70,8 @@ function normalize(text) {
 }
 
 function filterTasks() {
+  if (currentList === "day") return renderDay();
+  const filtered = filtering();
   const query = normalize(search.value.trim());
   const words = query.split(/\s+/);
   let count = 0;
@@ -70,11 +81,11 @@ function filterTasks() {
     const children = branch?.firstElementChild;
     const descendantMatches = children ? [...children.children].map(child => matches(child, terms)).some(Boolean) : false;
     const title = normalize(row.dataset.title);
-    const titleMatches = (!mineOnly || row.dataset.assignee === userId) && terms.every(word => title.includes(word));
+    const titleMatches = matchesFilters(row.dataset) && terms.every(word => title.includes(word));
     if (query && titleMatches) count++;
     if (children) {
       const id = Number(row.dataset.id);
-      const open = query || mineOnly ? searchFolds.get(id) ?? descendantMatches : expanded.has(id);
+      const open = query || filtered ? searchFolds.get(id) ?? descendantMatches : expanded.has(id);
       if (children.childElementCount) setPanel(branch, row.querySelector(".task-fold"), open);
       else branch.hidden = true;
     }
@@ -84,12 +95,12 @@ function filterTasks() {
   }
   for (const section of list.children) {
     const rows = section.querySelector(".category-tasks");
-    const collapsed = query ? searchCategories : collapsedCategories;
+    const collapsed = query || filtered ? searchCategories : collapsedCategories;
     setPanel(rows, section.querySelector(".category-fold"), !collapsed.has(Number(section.dataset.category)));
     const name = normalize(rows.getAttribute("aria-label"));
     const terms = words.filter(word => !name.includes(word));
     const visible = [...rows.children].map(row => matches(row, terms)).some(Boolean);
-    section.hidden = Boolean((mineOnly || (query && terms.length)) && !visible);
+    section.hidden = Boolean((filtered || (query && terms.length)) && !visible);
     if (!section.hidden) categories++;
   }
   const done = list.querySelectorAll('li[data-done="1"]').length;
@@ -98,8 +109,8 @@ function filterTasks() {
   completedToggle.setAttribute("aria-label", `${showCompleted ? "Hide" : "Show"} completed tasks (${done})`);
   completedToggle.setAttribute("aria-expanded", String(showCompleted));
   clearSearch.hidden = search.value === "";
-  searchStatus.hidden = !board || (!query && (!mineOnly || categories > 0));
-  searchStatus.textContent = !categories ? (mineOnly && !query ? "No visible tasks assigned to you." : "No matches. Try fewer words.") :
+  searchStatus.hidden = !board || (!query && (!filtered || categories > 0));
+  searchStatus.textContent = !categories ? (filtered && !query ? "No matches. Try clearing filters." : "No matches. Try fewer words.") :
     `${count} matching task${count === 1 ? "" : "s"} in ${categories} categor${categories === 1 ? "y" : "ies"} · Includes completed`;
 }
 
@@ -126,6 +137,7 @@ search.oninput = () => {
 };
 document.addEventListener("keydown", event => {
   if (taskDialog.open || !document.querySelector("#settings-page").hidden) return;
+  if (!filters.hidden) return;
   if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key === "/" && !event.target.matches("input, textarea, [contenteditable]")) {
     event.preventDefault();
@@ -148,7 +160,8 @@ completedToggle.onclick = () => {
 };
 
 function appendItem(items, item) {
-  const id = items.reduce((max, entry) => Math.max(max, entry.id), 0) + 1;
+  // Daily picks reference task IDs. Avoid reusing a deleted task’s ID.
+  const id = items.reduce((max, entry) => Math.max(max, entry.id), item.title ? Date.now() : 0) + 1;
   items.push({ id, ...item });
 }
 
@@ -256,7 +269,8 @@ function editField(item, original, key, value) {
   else item[key] = value;
 }
 
-function updateTree(tasks, original, action, title, dueBy, details = {}) {
+function updateTree(tasks, original, action, title, dueBy, details = {}, scope = currentList) {
+  const snapshot = sourceBoard(scope);
   const id = original.id;
   const byId = new Map(tasks.map(task => [task.id, task]));
   const task = byId.get(id);
@@ -264,18 +278,18 @@ function updateTree(tasks, original, action, title, dueBy, details = {}) {
   const childrenOf = parent => tasks.filter(child => child.parentId === parent.id);
   function changeBranch(item, done) {
     // Never delete an unseen child or toggle someone else's new work.
-    const before = board.tasks.find(entry => entry.id === item.id);
+    const before = snapshot.tasks.find(entry => entry.id === item.id);
     requireUnchanged(before && before.parentId === item.parentId);
     if (action === "delete") requireUnchanged(JSON.stringify(before) === JSON.stringify(item));
     else requireUnchanged(before.done === item.done && before.dueBy === item.dueBy &&
       before.repeat === item.repeat && before.every === item.every);
     const children = childrenOf(item);
-    requireUnchanged(children.length === board.tasks.filter(entry => entry.parentId === item.id).length);
+    requireUnchanged(children.length === snapshot.tasks.filter(entry => entry.parentId === item.id).length);
     for (const child of children) changeBranch(child, done);
     if (action === "delete") tasks.splice(tasks.indexOf(item), 1);
     else {
       item.done = done;
-      if (done && !before.done && currentList === "family") item.completedBy = userId;
+      if (done && !before.done && scope === "family") item.completedBy = userId;
       if (!done) delete item.completedBy;
       if (done && !before.done && item.repeat) advanceTask(tasks, item);
       else if (done && children.some(child => !child.done)) {
@@ -291,10 +305,10 @@ function updateTree(tasks, original, action, title, dueBy, details = {}) {
   } else {
     changeBranch(task, !original.done);
   }
-  updateParents(tasks, task.parentId);
+  updateParents(tasks, task.parentId, scope);
 }
 
-function updateParents(tasks, parentId) {
+function updateParents(tasks, parentId, scope) {
   while (parentId != null) {
     const parent = tasks.find(item => item.id === parentId);
     const children = tasks.filter(item => item.parentId === parentId);
@@ -304,7 +318,7 @@ function updateParents(tasks, parentId) {
       parent.done = children.every(item => item.done);
       if (!parent.done) delete parent.completedBy;
       if (!wasDone && parent.done) {
-        if (currentList === "family") parent.completedBy = userId;
+        if (scope === "family") parent.completedBy = userId;
         if (parent.repeat) advanceTask(tasks, parent);
       }
     }
@@ -323,7 +337,7 @@ undoButton.onclick = () => {
   save((tasks, _, changed) => {
     requireUnchanged(!changed);
     tasks.splice(0, tasks.length, ...entry.before);
-  }).then(saved => {
+  }, null, undefined, undefined, entry.scope).then(saved => {
     if (saved) status.textContent = "Change undone.";
   });
 };
@@ -348,6 +362,10 @@ function readBackup(text) {
       throw new Error("Invalid task");
     }
     const clean = { id: task.id, title: task.title, done: task.done };
+    if (task.priority != null) {
+      if (!priorities.includes(task.priority)) throw Error("Invalid priority");
+      clean.priority = task.priority;
+    }
     if (task.dueBy != null) {
       if (!validDate(task.dueBy)) throw Error("Invalid due date");
       clean.dueBy = task.dueBy;
@@ -388,7 +406,11 @@ function readBackup(text) {
       if (!item || depth > 2) throw new Error("Invalid subtask hierarchy");
     }
   }
-  return { tasks: [...byId.values()], categories: [...categories.values()] };
+  const result = { tasks: [...byId.values()], categories: [...categories.values()] };
+  if (data.myDay && validDate(data.myDay.date) && Array.isArray(data.myDay.picks)) {
+    result.myDay = { date: data.myDay.date, picks: data.myDay.picks.filter(key => typeof key === "string") };
+  }
+  return result;
 }
 
 for (const toggle of document.querySelectorAll(".settings-toggle")) {
@@ -398,7 +420,7 @@ for (const toggle of document.querySelectorAll(".settings-toggle")) {
 
 exportButton.onclick = async () => {
   try {
-    const state = board;
+    const state = { tasks: board.tasks, categories: board.categories };
     const blob = new Blob([JSON.stringify({ version: 2, ...state }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -434,8 +456,9 @@ backupFile.onchange = async () => {
   }
   const destination = currentList === "family" ? "the shared list for everyone in this family" : "your personal list";
   if (!confirm(`Replace ${destination} with ${backup.tasks.length} tasks and ${backup.categories.length} categories?`)) return;
-  if (await save((tasks, categories, changed) => {
+  if (await save((tasks, categories, changed, next) => {
     requireUnchanged(!changed);
+    delete next.myDay;
     tasks.splice(0, tasks.length, ...backup.tasks);
     categories.splice(0, categories.length, ...backup.categories);
   })) {
@@ -468,11 +491,13 @@ taskDialog.oncancel = event => {
   if (!saving) closeTaskDialog();
 };
 
-function openTaskDialog({ task, parent, categoryId = 0 } = {}) {
+function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === "day" ? "personal" : currentList } = {}) {
   if (saving || loading || !board || taskDialog.open) return;
   closeOpenRow?.();
-  const initial = task || { categoryId, dueBy: calendar.hidden ? undefined : selectedDay,
-    assignee: mineOnly ? userId : undefined };
+  const source = sourceBoard(scope);
+  const inDay = currentList === "day";
+  const initial = task || { categoryId, dueBy: inDay ? dayKey(new Date()) : calendar.hidden ? undefined : selectedDay,
+    assignee: mine.checked ? userId : undefined };
   document.querySelector("#task-dialog-title").textContent = task ? "Edit task" : parent ? "New subtask" : "New task";
   const editor = document.createElement("form");
   const input = document.createElement("input");
@@ -484,15 +509,28 @@ function openTaskDialog({ task, parent, categoryId = 0 } = {}) {
     context.textContent = "Under " + parent.title;
     editor.append(context);
   }
-  const due = dueControl(editor, initial);
+  if (inDay) {
+    const origin = document.createElement("small");
+    origin.textContent = scope === "family" ? "Family · Shared task" : "Personal · Only you";
+    editor.append(origin);
+  }
+  const due = dueControl(editor, initial, scope === "family" ? members : []);
+  const priority = document.createElement("select");
+  priority.id = "task-priority";
+  priority.add(new Option("None", ""));
+  for (const name of priorities) priority.add(new Option(name));
+  priority.value = initial.priority || "";
+  const priorityLabel = document.createElement("label");
+  priorityLabel.append("Priority", priority);
+  due.closest(".due-panel").append(priorityLabel);
   const category = document.createElement("select");
-  if (!parent && (board.categories.length || task?.parentId != null)) {
+  if (!parent && (source.categories.length || task?.parentId != null)) {
     const label = document.createElement("label");
     label.className = "task-category";
     label.append("Category", category);
     if (initial.parentId != null) category.add(new Option("Keep under parent", ""));
     category.add(new Option("Uncategorized", "0"));
-    for (const { id, name } of board.categories) category.add(new Option(name, String(id)));
+    for (const { id, name } of source.categories) category.add(new Option(name, String(id)));
     category.value = initial.parentId != null ? "" : String(initial.categoryId ?? 0);
     editor.append(label);
     if (initial.parentId != null) {
@@ -528,7 +566,7 @@ function openTaskDialog({ task, parent, categoryId = 0 } = {}) {
     }
     const destination = Number(category.value);
     const moving = task && category.value !== "" && !inCategory(task, destination);
-    const details = due.details();
+    const details = { ...due.details(), priority: priority.value || undefined };
     if (task && !moving && title === task.title && due.value === (task.dueBy || "") &&
         Object.keys(details).every(key => details[key] === task[key])) return closeTaskDialog();
     const undo = moving ? { message: "Moved to " + category.selectedOptions[0].text + "." } : undefined;
@@ -537,7 +575,7 @@ function openTaskDialog({ task, parent, categoryId = 0 } = {}) {
     editor.inert = true;
     submit.textContent = "Saving…";
     let savedId = task?.id;
-    const saved = await save((tasks, categories) => {
+    const saved = await save((tasks, categories, changed, next) => {
       if (!task) {
         if (parent) updateTree(tasks, parent, "add", title, dueBy, details);
         else {
@@ -545,12 +583,13 @@ function openTaskDialog({ task, parent, categoryId = 0 } = {}) {
           addCategoryTask(tasks, destination, title, dueBy, details);
         }
         savedId = tasks.at(-1).id;
+        if (inDay && (!dueBy || dueBy > dayKey(new Date()))) setPick(next, pickKey(scope, tasks.at(-1)), true);
         return;
       }
       const item = tasks.find(item => item.id === task.id);
       requireUnchanged(item);
       editField(item, task, "title", title);
-      if (Object.keys(details).some(key => key !== "assignee" && details[key] !== task[key]) || dueBy !== task.dueBy) {
+      if (Object.keys(details).some(key => key !== "assignee" && key !== "priority" && details[key] !== task[key]) || dueBy !== task.dueBy) {
         for (const key of ["dueBy","repeat","every","anchor","remind","early"]) requireUnchanged(item[key] === task[key]);
       }
       editField(item, task, "dueBy", dueBy);
@@ -558,9 +597,9 @@ function openTaskDialog({ task, parent, categoryId = 0 } = {}) {
       if (moving) {
         requireUnchanged(item.categoryId === task.categoryId && item.parentId === task.parentId);
         requireUnchanged(!destination || categories.some(entry => entry.id === destination));
-        moveToCategory(tasks, item, destination);
+        moveToCategory(tasks, item, destination, scope);
       }
-    }, null, undefined, undo);
+    }, null, undefined, undo, scope);
     if (!editor.isConnected) return;
     if (!saved) {
       editor.inert = false;
@@ -569,8 +608,15 @@ function openTaskDialog({ task, parent, categoryId = 0 } = {}) {
       return;
     }
     closeTaskDialog();
-    const item = board.tasks.find(entry => entry.id === savedId);
-    if (!task && mineOnly && item.assignee !== userId) setMine(false);
+    const item = sourceBoard(scope).tasks.find(entry => entry.id === savedId);
+    if (!task && !matchesFilters(item, scope)) {
+      resetFilters();
+      render();
+    }
+    if (inDay) {
+      if (!task) resetSearch();
+      return;
+    }
     if (!calendar.hidden) {
       if (item.dueBy) return selectDay(item.dueBy);
       showCalendar(false);
@@ -606,7 +652,7 @@ function compareTasks(a, b) {
     (a.position ?? a.id) - (b.position ?? b.id) || a.id - b.id;
 }
 
-function moveToCategory(tasks, task, categoryId) {
+function moveToCategory(tasks, task, categoryId, scope) {
   const previousParent = task.parentId;
   const destination = tasks.filter(item => inCategory(item, categoryId)).sort(compareTasks);
   delete task.parentId;
@@ -615,7 +661,7 @@ function moveToCategory(tasks, task, categoryId) {
   // Preserve the destination's manual order and append within the task's completion group.
   destination.push(task);
   destination.forEach((item, index) => { item.position = index; });
-  updateParents(tasks, previousParent);
+  updateParents(tasks, previousParent, scope);
 }
 
 function moveTask(items, categoryId, taskId, direction, neighborId) {
@@ -679,7 +725,7 @@ function renderCategory(category, tasks, renderTask) {
   rows.id = "category-tasks-" + id;
   fold.setAttribute("aria-controls", rows.id);
   function showRows(open) {
-    const collapsed = search.value.trim() ? searchCategories : collapsedCategories;
+    const collapsed = search.value.trim() || filtering() ? searchCategories : collapsedCategories;
     if (open) collapsed.delete(id);
     else collapsed.add(id);
     setPanel(rows, fold, open, true);
@@ -701,7 +747,7 @@ function renderCategory(category, tasks, renderTask) {
     if (categoryNames.has(id)) categoryNames.delete(id);
     else {
       categoryNames.set(id, name);
-      (search.value.trim() ? searchCategories : collapsedCategories).delete(id);
+      (search.value.trim() || filtering() ? searchCategories : collapsedCategories).delete(id);
     }
     const replacement = renderCategory(category, tasks, renderTask);
     closeOpenRow?.();
@@ -728,12 +774,12 @@ function renderCategory(category, tasks, renderTask) {
   }
   if (!id) {
     edit.setAttribute("aria-label", "Reorder uncategorized tasks");
-    edit.hidden = tasks.length < 2 && !categoryNames.has(id);
+    edit.hidden = !categoryNames.has(id) && (tasks.length < 2 || Boolean(sortOrder.value) || filtering());
   }
 
   rows.className = "category-tasks";
   rows.setAttribute("aria-label", name);
-  const reordering = categoryNames.has(id);
+  const reordering = categoryNames.has(id) && !sortOrder.value && !filtering();
   rows.append(...tasks.map((task, index) => {
     const row = renderTask(task, 0);
     if (reordering) {
@@ -768,7 +814,7 @@ categoryCreate.onsubmit = async event => {
   if (name && await save((_, categories) => appendItem(categories, { name }))) {
     field.value = "";
     resetSearch();
-    if (mineOnly) setMine(false);
+    if (filtering()) { resetFilters(); render(); }
     newCategory.textContent = "+ New category";
     setPanel(categoryCreate, newCategory, false, true);
     newCategory.focus();
@@ -776,6 +822,7 @@ categoryCreate.onsubmit = async event => {
 };
 
 function render() {
+  if (currentList === "day") return renderDay();
   const { tasks, categories } = board;
   closeOpenRow?.();
   const byParent = new Map();
@@ -785,7 +832,7 @@ function render() {
     byParent.get(parent).push(task);
   }
   for (const siblings of byParent.values()) {
-    siblings.sort(compareTasks);
+    siblings.sort(displayOrder);
   }
 
   function renderTask(task, depth) {
@@ -800,6 +847,8 @@ function render() {
     row.dataset.id = task.id;
     row.dataset.title = task.title;
     row.dataset.assignee = task.assignee || "";
+    row.dataset.dueBy = task.dueBy || "";
+    row.dataset.priority = task.priority || "";
     row.dataset.done = Number(task.done);
     surface.className = "task-surface";
     content.className = "task-content";
@@ -842,6 +891,7 @@ function render() {
     check.onclick = complete.onclick;
     surface.dataset.swipe = complete.textContent;
     content.append(check, title);
+    appendPriority(content, task);
     appendMember(content, task);
     if (children.length) {
       const progress = document.createElement("span");
@@ -871,7 +921,7 @@ function render() {
       fold.onclick = () => {
         if (!children.length) return openTaskDialog({ parent: task });
         const open = fold.getAttribute("aria-expanded") !== "true";
-        if (search.value.trim() || mineOnly) searchFolds.set(task.id, open);
+        if (search.value.trim() || filtering()) searchFolds.set(task.id, open);
         else if (open) expanded.add(task.id);
         else expanded.delete(task.id);
         setPanel(branch, fold, open, true);
@@ -908,17 +958,17 @@ function render() {
   if (!calendar.hidden) renderCalendar();
 }
 
-async function save(operation, focusId, selector = ".task-options", undo) {
+async function save(operation, focusId, selector = ".task-options", undo, scope = currentList === "day" ? "personal" : currentList) {
   if (saving || loading || !board) return false;
   saving = true;
   try {
-    await saveBoard(operation, undo);
+    await saveBoard(operation, undo, scope);
     status.textContent = "";
     dismissUndo();
     if (undo) {
       undoEntry = undo;
       const repeated = undo.before.some(item => item.repeat && !item.done &&
-        board.tasks.some(next => next.id === item.id && next.dueBy !== item.dueBy));
+        sourceBoard(scope).tasks.some(next => next.id === item.id && next.dueBy !== item.dueBy));
       undoMessage.textContent = repeated && undo.message === "Task completed." ? "Next occurrence scheduled." : undo.message;
       undoBar.hidden = false;
       undoTimer = setTimeout(dismissUndo, 10000);
@@ -985,7 +1035,7 @@ const shortDay = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "shor
 const fullDay = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" });
 const monthName = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
 
-function dueControl(host, task) {
+function dueControl(host, task, members) {
   const panel = document.createElement("div");
   const label = document.createElement("label");
   const input = document.createElement("input");
@@ -1161,7 +1211,7 @@ function renderCalendar() {
   const month = selectedDay.slice(0, 7);
   const scheduled = new Map();
   for (const task of board.tasks) {
-    if (mineOnly && task.assignee !== userId) continue;
+    if (!matchesFilters(task)) continue;
     if (!task.dueBy?.startsWith(month)) continue;
     if (!scheduled.has(task.dueBy)) scheduled.set(task.dueBy, []);
     scheduled.get(task.dueBy).push(task);
@@ -1203,7 +1253,7 @@ function renderCalendar() {
   const categories = new Map(board.categories.map(category => [category.id, category.name]));
   agenda.replaceChildren();
   document.querySelector("#day-empty").hidden = items.length > 0;
-  for (const task of items.sort(compareTasks)) {
+  for (const task of items.sort(displayOrder)) {
     const parents = [];
     let root = task;
     while (root.parentId) {
@@ -1228,6 +1278,7 @@ function renderCalendar() {
     title.setAttribute("aria-haspopup", "dialog");
     title.onclick = () => openTaskDialog({ task });
     row.append(check, title);
+    appendPriority(row, task);
     appendMember(row, task);
     agenda.append(row);
   }
@@ -1238,6 +1289,7 @@ function refreshDates() {
   const today = dayKey(new Date());
   if (!board || lastToday === today) return;
   lastToday = today;
+  if (currentList === "day" || dueFilter.value) return render();
   const tasks = new Map(board.tasks.map(task => [task.id, task]));
   for (const badge of list.querySelectorAll(".due-label")) {
     describeDue(badge, tasks.get(Number(badge.closest("li").dataset.id)));
@@ -1316,15 +1368,201 @@ function appendMember(container, task) {
   }
 }
 
-function setMine(value) {
-  mineOnly = value;
-  const mine = document.querySelector("#mine");
-  mine.setAttribute("aria-pressed", String(value));
-  mine.title = value ? "Show all family tasks" : "Show my tasks";
-  searchFolds.clear();
-  if (board) {
-    filterTasks();
-    if (!calendar.hidden) renderCalendar();
+
+function displayOrder(a, b) {
+  const done = Number(a.done) - Number(b.done);
+  if (done) return done;
+  let order = 0;
+  if (sortOrder.value === "priority") order = priorities.indexOf(b.priority) - priorities.indexOf(a.priority);
+  if (sortOrder.value === "name") order = a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" });
+  if (sortOrder.value === "due" || (!sortOrder.value && currentList === "day")) {
+    order = a.dueBy && b.dueBy ? a.dueBy.localeCompare(b.dueBy) : Number(!a.dueBy) - Number(!b.dueBy);
   }
+  return order || compareTasks(a, b);
 }
-document.querySelector("#mine").onclick = () => setMine(!mineOnly);
+
+function appendPriority(container, task) {
+  if (!task.priority) return;
+  const flag = document.createElement("span");
+  flag.className = "priority";
+  flag.dataset.level = task.priority;
+  flag.title = task.priority + " priority";
+  flag.setAttribute("role", "img");
+  flag.setAttribute("aria-label", flag.title);
+  flag.textContent = ["↓", "=", "↑", "!!"][priorities.indexOf(task.priority)];
+  container.append(flag);
+}
+
+function filtering() {
+  return Boolean(mine.checked || priorityFilter.value || dueFilter.value || sourceFilter.value);
+}
+
+function matchesFilters(task, scope = currentList) {
+  if (mine.checked && task.assignee !== userId) return false;
+  if (sourceFilter.value && sourceFilter.value !== scope) return false;
+  if (priorityFilter.value && (task.priority || "none") !== priorityFilter.value) return false;
+  if (!dueFilter.value) return true;
+  if (dueFilter.value === "none") return !task.dueBy;
+  if (!task.dueBy) return false;
+  const date = new Date();
+  const today = dayKey(date);
+  if (dueFilter.value === "today") return task.dueBy === today;
+  if (dueFilter.value === "late") return task.dueBy < today && task.done !== true && task.done !== "1";
+  date.setDate(date.getDate() + 6);
+  return task.dueBy >= today && task.dueBy <= dayKey(date);
+}
+
+function configureFilters() {
+  const day = currentList === "day";
+  document.querySelector("#mine-row").hidden = currentList !== "family";
+  document.querySelector("#source-row").hidden = !day;
+  sortOrder.options[0].textContent = day ? "Due date" : "Manual order";
+  sortOrder.querySelector('[value="due"]').hidden = day;
+  filterToggle.classList.toggle("active", filtering() || Boolean(sortOrder.value));
+}
+
+function closeFilters() {
+  filters.hidden = true;
+  filterToggle.setAttribute("aria-expanded", "false");
+}
+function resetFilters() {
+  filters.reset();
+  closeFilters();
+  filterToggle.classList.remove("active");
+}
+function applyFilters() {
+  configureFilters();
+  searchFolds.clear();
+  searchCategories.clear();
+  render();
+}
+filterToggle.onclick = () => {
+  if (!filters.hidden) return closeFilters();
+  closeOpenRow?.();
+  filters.hidden = false;
+  filterToggle.setAttribute("aria-expanded", "true");
+};
+filters.onchange = applyFilters;
+filters.onsubmit = event => {
+  event.preventDefault();
+  closeFilters();
+  filterToggle.focus();
+};
+document.querySelector("#filter-reset").onclick = () => {
+  filters.reset();
+  applyFilters();
+};
+document.addEventListener("pointerdown", event => {
+  if (!filters.contains(event.target) && !filterToggle.contains(event.target)) closeFilters();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !filters.hidden) {
+    closeFilters();
+    filterToggle.focus();
+  }
+});
+
+// Only opaque task references are stored on the signed-in user's private board.
+function pickKey(scope, task) {
+  return (scope === "family" ? dayFamily.id : "personal") + "/" + task.id +
+    (task.repeat ? "/" + task.dueBy : "");
+}
+
+function setPick(next, key, include) {
+  const date = dayKey(new Date());
+  const picks = new Set(next.myDay?.date === date ? next.myDay.picks : []);
+  if (include) picks.add(key);
+  else picks.delete(key);
+  next.myDay = { date, picks: [...picks] };
+}
+
+planButton.onclick = () => {
+  planning = !planning;
+  search.value = "";
+  renderDay();
+};
+
+function renderDay() {
+  const today = dayKey(new Date());
+  const picks = new Set(board.myDay?.date === today ? board.myDay.picks : []);
+  const query = normalize(search.value.trim());
+  const entries = [];
+  let total = 0;
+  for (const scope of ["personal", "family"]) {
+    if (scope === "family" && !dayFamily) continue;
+    const source = sourceBoard(scope);
+    const tasks = new Map(source.tasks.map(task => [task.id, task]));
+    const categories = new Map(source.categories.map(category => [category.id, category.name]));
+    for (const task of source.tasks) {
+      if (task.done) continue;
+      const key = pickKey(scope, task);
+      const automatic = task.dueBy && task.dueBy <= today && (scope === "personal" || task.assignee === userId);
+      const picked = picks.has(key);
+      if (automatic || picked) total++;
+      else if (!planning) continue;
+      if (!matchesFilters(task, scope)) continue;
+      const parents = [];
+      let root = task;
+      while (root.parentId) {
+        root = tasks.get(root.parentId);
+        parents.unshift(root.title);
+      }
+      const path = [scope === "family" ? "Family" : "Personal", categories.get(root.categoryId), ...parents]
+        .filter(Boolean).join(" › ");
+      const haystack = normalize(task.title + " " + path);
+      if (!query.split(/\s+/).every(word => haystack.includes(word))) continue;
+      entries.push({ scope, task, path, key, picked, automatic });
+    }
+  }
+  entries.sort((a, b) => displayOrder(a.task, b.task));
+  completedToggle.hidden = true;
+  clearSearch.hidden = !search.value;
+  planButton.textContent = planning ? "Done" : "Choose tasks";
+  planButton.setAttribute("aria-pressed", String(planning));
+  document.querySelector("#day-summary").textContent = total + (total === 1 ? " task" : " tasks") + " for today";
+  searchStatus.hidden = entries.length > 0;
+  searchStatus.textContent = query || filtering() ? "No matches. Try clearing search or filters." :
+    planning ? "No open tasks to choose from." : "Nothing due. Choose tasks or tap + to add a personal task.";
+  const rows = document.createElement("ul");
+  for (const { scope, task, path, key, picked, automatic } of entries) {
+    const row = document.createElement("li");
+    row.className = "task-content";
+    row.dataset.scope = scope;
+    row.dataset.id = task.id;
+    const title = document.createElement("button");
+    title.className = "task-title";
+    title.textContent = task.title;
+    title.setAttribute("aria-haspopup", "dialog");
+    title.onclick = () => openTaskDialog({ task, scope });
+    const origin = document.createElement("small");
+    origin.textContent = path;
+    title.append(origin);
+    if (task.dueBy) {
+      const badge = document.createElement("time");
+      badge.className = "due-label";
+      badge.dateTime = task.dueBy;
+      title.append(badge);
+      describeDue(badge, task);
+      title.removeAttribute("aria-label");
+    }
+    const action = document.createElement("button");
+    if (planning) {
+      action.className = "day-pick quiet-button";
+      action.disabled = Boolean(automatic);
+      action.textContent = automatic || picked ? "✓" : "+";
+      action.setAttribute("aria-pressed", String(Boolean(automatic || picked)));
+      action.setAttribute("aria-label", (automatic ? "Due automatically: " : picked ? "Remove from My Day: " : "Add to My Day: ") + task.title);
+      action.onclick = () => save((tasks, categories, changed, next) => setPick(next, key, !picked));
+    } else {
+      action.className = "task-check";
+      action.setAttribute("aria-label", "Complete " + task.title);
+      action.onclick = () => save(tasks => updateTree(tasks, task, "toggle", undefined, undefined, {}, scope),
+        null, undefined, { message: "Task completed." }, scope);
+    }
+    row.append(action, title);
+    appendPriority(row, task);
+    if (scope === "family") appendMember(row, task);
+    rows.append(row);
+  }
+  list.replaceChildren(rows);
+}

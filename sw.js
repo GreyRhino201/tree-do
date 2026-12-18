@@ -1,4 +1,4 @@
-const cacheName = "tree-do-shell-v28";
+const cacheName = "tree-do-shell-v29";
 const shell = ["./", "./index.html", "./style.css", "./theme.js", "./app.js", "./family.js", "./vendor/auth.js", "./manifest.webmanifest",
   "./icon-180.png", "./icon-192.png", "./icon-512.png"];
 
