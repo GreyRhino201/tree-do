@@ -53,7 +53,7 @@ async function client(t, id, server) {
   const dialog = window.document.querySelector("#task-dialog");
   dialog.showModal ??= () => { dialog.open = true; };
   dialog.close ??= () => { dialog.open = false; };
-  window.eval(read("quick-entry.js") + "\n" + read("app.js") + "\n" + read("family.js"));
+  window.eval(read("quick-entry.js") + "\n" + read("app.js") + "\n" + read("drag.js") + "\n" + read("family.js"));
   const find = selector => window.document.querySelector(selector);
   await until(() => !find("#workspace").hidden);
   find("#family-list").click();
@@ -520,4 +520,60 @@ test("hashtag categories and by tomorrow preserve the title and deadline", async
   assert.equal(task.title, "Kentalis vragenlijst");
   assert.equal(task.dueBy, dueBy);
   assert.equal(task.categoryId, 8);
+});
+
+test("drag moves a whole branch, reorders children, promotes to a category and undoes", async t => {
+  const server = shared();
+  server.data.board.categories = [{id:1,name:"Home"},{id:2,name:"Work"}];
+  server.data.board.tasks = [
+    {id:1,title:"A",categoryId:1,done:false},
+    {id:2,title:"B",categoryId:2,done:false},
+    {id:3,title:"Child",parentId:1,done:false},
+    {id:4,title:"Other",parentId:2,done:false}
+  ];
+  const a = await client(t, "a", server);
+  const win = a("#tasks").ownerDocument.defaultView;
+  const item = id => server.data.board.tasks.find(task => task.id === id);
+  await win.commitDrop(1, {parentId:2,anchorId:4,after:false});
+  assert.equal(item(1).parentId,2);
+  assert.equal(item(1).categoryId,undefined);
+  assert.equal(item(3).parentId,1);
+  assert.equal(item(1).childPosition,0);
+  assert.equal(a("#branch-2").hidden,false);
+  await win.commitDrop(1, {parentId:2,anchorId:4,after:true});
+  assert.equal(item(1).childPosition,1);
+  assert.equal(a("#branch-2 li").dataset.id,"4");
+  await win.commitDrop(1, {categoryId:1});
+  assert.equal(item(1).categoryId,1);
+  assert.equal(item(1).childPosition,undefined);
+  assert.equal(item(3).parentId,1);
+  a("#undo").click();
+  await until(() => a("#undo-bar").hidden);
+  assert.equal(item(1).parentId,2);
+  assert.equal(item(1).childPosition,1);
+});
+
+test("drag rejects cycles, excessive nesting and a concurrent move, while preserving new tasks", async t => {
+  const server = shared();
+  server.data.board.tasks = [
+    {id:1,title:"A",done:false}, {id:2,title:"B",parentId:1,done:false},
+    {id:3,title:"C",parentId:2,done:false}, {id:4,title:"D",done:false}
+  ];
+  const a = await client(t, "a", server);
+  const win = a("#tasks").ownerDocument.defaultView;
+  assert.equal(win.fitsBranch(server.data.board.tasks,1,2),false);
+  assert.equal(win.fitsBranch(server.data.board.tasks,4,3),false);
+  assert.equal(win.fitsBranch(server.data.board.tasks,1,4),false);
+  server.data.board.tasks.push({id:5,title:"New",done:false});
+  server.data.revision++;
+  await win.commitDrop(4, {categoryId:0,anchorId:1,after:false});
+  assert.equal(server.data.board.tasks.length,5);
+  assert.equal(a("#tasks li").dataset.id,"4");
+  const task = server.data.board.tasks.find(item => item.id === 4);
+  delete task.position;
+  task.parentId = 1;
+  server.data.revision++;
+  await win.commitDrop(4, {parentId:2});
+  assert.equal(server.writes,1);
+  assert.equal(a("#retry").hidden,false);
 });

@@ -56,6 +56,7 @@ async function rpc(scope, body = {}) {
 }
 
 function clearList() {
+  cancelTaskHold();
   resetView();
   board = undefined;
   familyId = undefined;
@@ -86,7 +87,7 @@ function clearList() {
 }
 
 function hasDraft() {
-  return taskDialog.open || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
+  return taskHold || taskDialog.open || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
 }
 
 function actionButton(label, callback) {

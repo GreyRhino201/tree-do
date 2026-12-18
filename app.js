@@ -204,6 +204,10 @@ function enableSwipe(row, content, options, actions, complete) {
 
   content.addEventListener("pointerdown", event => {
     suppressClick = false;
+    startTaskHold(event, row, () => {
+      clearDrag();
+      suppressClick = true;
+    });
     if (event.isPrimary && event.pointerType !== "mouse") {
       start = { id: event.pointerId, x: event.clientX, y: event.clientY,
         offset: actions.inert ? 0 : actions.offsetWidth, dragging: false };
@@ -396,6 +400,10 @@ function readBackup(text) {
         throw new Error("Invalid task position");
       }
       clean.position = task.position;
+    }
+    if (task.parentId != null && task.childPosition != null) {
+      if (!Number.isSafeInteger(task.childPosition) || task.childPosition < 0) throw Error("Invalid subtask position");
+      clean.childPosition = task.childPosition;
     }
     byId.set(task.id, clean);
   }
@@ -654,13 +662,14 @@ function inCategory(task, id) {
 
 function compareTasks(a, b) {
   return Number(a.done) - Number(b.done) ||
-    (a.position ?? a.id) - (b.position ?? b.id) || a.id - b.id;
+    (a.position ?? a.childPosition ?? a.id) - (b.position ?? b.childPosition ?? b.id) || a.id - b.id;
 }
 
 function moveToCategory(tasks, task, categoryId, scope) {
   const previousParent = task.parentId;
   const destination = tasks.filter(item => inCategory(item, categoryId)).sort(compareTasks);
   delete task.parentId;
+  delete task.childPosition;
   if (categoryId) task.categoryId = categoryId;
   else delete task.categoryId;
   // Preserve the destination's manual order and append within the task's completion group.
@@ -827,6 +836,7 @@ categoryCreate.onsubmit = async event => {
 };
 
 function render() {
+  cancelTaskHold();
   if (currentList === "day") return renderDay();
   const { tasks, categories } = board;
   closeOpenRow?.();
