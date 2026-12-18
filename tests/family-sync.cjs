@@ -487,6 +487,11 @@ test("calendar dates, ordinal rollover and midnight use local civil days", async
   const parse = win.eval(read("quick-entry.js").split("const smartEntry =")[0] + "\nparseQuickEntry");
   const now = new Date(2028, 1, 28, 23, 55);
   const entry = text => parse(text, [], [], now);
+  assert.equal(entry("Kentalis vragenlijst by tomorrow").title, "Kentalis vragenlijst");
+  assert.equal(entry("Pay by next Friday").title, "Pay");
+  assert.equal(entry("File by the 31st").title, "File");
+  assert.equal(entry("Send BY tomorrow at 5pm urgent").title, "Send");
+  assert.equal(entry("Stand by").title, "Stand by");
   assert.equal(entry("Call tmr").dueBy, "2028-02-29");
   assert.equal(entry("Bel overmorgen").dueBy, "2028-03-01");
   assert.equal(entry("Pay on the 31st").dueBy, "2028-03-31");
@@ -494,4 +499,25 @@ test("calendar dates, ordinal rollover and midnight use local civil days", async
   assert.equal(entry("Call at 12pm").remind, "12:00");
   assert.equal(entry("Call at 25:00").title, "Call at 25:00");
   assert.equal(entry("Book #Unknown").title, "Book #Unknown");
+});
+
+test("hashtag categories and by tomorrow preserve the title and deadline", async t => {
+  const server = shared();
+  server.data.board.categories = [{ id: 8, name: "School forms" }];
+  const a = await client(t, "a", server);
+  a("#new-task").click();
+  assert.equal(a(".entry-preview select"), null);
+  typeTitle(a, "Kentalis vragenlijst by tomorrow #School forms");
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const dueBy = [tomorrow.getFullYear(), String(tomorrow.getMonth()+1).padStart(2,"0"), String(tomorrow.getDate()).padStart(2,"0")].join("-");
+  a("#task-expand").click();
+  assert.equal(a("#entry-fields .task-category select").value, "8");
+  a("#task-expand").click();
+  a(".title-editor").requestSubmit();
+  await until(() => !a(".title-editor"));
+  const task = server.data.board.tasks[0];
+  assert.equal(task.title, "Kentalis vragenlijst");
+  assert.equal(task.dueBy, dueBy);
+  assert.equal(task.categoryId, 8);
 });

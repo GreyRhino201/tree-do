@@ -20,6 +20,10 @@ function parseQuickEntry(value, categories, people, now = new Date()) {
   function consume(match) {
     title = title.slice(0, match.index).trimEnd();
   }
+  function consumeDeadline(match) {
+    consume(match);
+    title = title.replace(/\s+(?:due\s+by|by|uiterlijk)$/i, "").trimEnd();
+  }
   // Match whole, unique tags only. Never guess when two people share an initial.
   function tag(prefix, entries, field, key) {
     const matches = entries.filter(entry => {
@@ -43,7 +47,7 @@ function parseQuickEntry(value, categories, people, now = new Date()) {
       consume(word);
       continue;
     }
-    const time = title.match(/(?:^|\s)(?:(at|om)\s+)?(\d{1,2})(?::([0-5]\d))?\s*(am|pm|uur)?$/i);
+    const time = title.match(/(?:^|\s)(?:(at|om|by)\s+)?(\d{1,2})(?::([0-5]\d))?\s*(am|pm|uur)?$/i);
     if (!result.remind && time && (time[1] || time[3] || time[4])) {
       let hour = Number(time[2]);
       const suffix = time[4]?.toLowerCase();
@@ -75,19 +79,19 @@ function parseQuickEntry(value, categories, people, now = new Date()) {
       if (repeating) Object.assign(result, { repeat: "week", every: 1 });
       const distance = (weekday - now.getDay() + 7) % 7;
       result.dueBy = offset(distance || (/^(next|volgende)$/i.test(prefix?.[1]) ? 7 : 0));
-      consume(prefix || word);
+      consumeDeadline(prefix || word);
       continue;
     }
     const relative = title.match(/(?:^|\s)(day after tomorrow|overmorgen|tomorrow|tmr|morgen|today|vandaag)$/i);
     if (relative) {
       result.dueBy = offset(/^(today|vandaag)$/i.test(relative[1]) ? 0 : /^(overmorgen|day after tomorrow)$/i.test(relative[1]) ? 2 : 1);
-      consume(relative);
+      consumeDeadline(relative);
       continue;
     }
     const iso = title.match(/(?:^|\s)(\d{4}-\d\d-\d\d)$/);
     if (iso && validDate(iso[1])) {
       result.dueBy = iso[1];
-      consume(iso);
+      consumeDeadline(iso);
       continue;
     }
     const ordinal = title.match(/(?:^|\s)(?:(?:on the|the|op de|de)\s+)?([1-9]|[12]\d|3[01])(?:st|nd|rd|th|e|ste|de)$/i);
@@ -100,7 +104,7 @@ function parseQuickEntry(value, categories, people, now = new Date()) {
           break;
         }
       }
-      consume(ordinal);
+      consumeDeadline(ordinal);
       continue;
     }
     break;
