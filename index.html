@@ -10,6 +10,7 @@
   <script src="./theme.js"></script>
   <link rel="stylesheet" href="./style.css">
   <script src="./vendor/auth.js" defer></script>
+  <script src="./quick-entry.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./family.js" defer></script>
 </head>
@@ -39,27 +40,28 @@
           <circle cx="12" cy="7.5" r="4"/>
           <path d="M4.5 20v-1a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v1"/>
         </svg>
-        Personal
+        <span>Personal</span>
       </button>
       <button id="family-list" type="button" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="9" cy="7.5" r="3.75"/>
           <path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 4a3.75 3.75 0 0 1 0 7.25M18 14a5 5 0 0 1 4 5v1"/>
         </svg>
-        Family
+        <span>Family</span>
       </button>
       <button id="day-list" type="button" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="12" cy="12" r="4"/>
           <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
         </svg>
-        My Day
+        <span>My Day</span>
       </button>
       <button type="button" id="settings-toggle" aria-pressed="false" aria-label="Settings" aria-controls="settings-page">
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M10 2h4l.6 2.5 2.8 1.6 2.5-.7 2 3.5-1.9 1.8v2.6l1.9 1.8-2 3.5-2.5-.7-2.8 1.6L14 22h-4l-.6-2.5-2.8-1.6-2.5.7-2-3.5L4 13.3v-2.6L2.1 8.9l2-3.5 2.5.7 2.8-1.6z"/>
           <circle cx="12" cy="12" r="3.5"/>
         </svg>
+        <span>Settings</span>
       </button>
     </nav>
     <div id="load-status" role="status"><span>Connecting…</span></div>
@@ -162,6 +164,7 @@
         <h3 id="dark-heading">Dark</h3>
         <div class="palette" id="palette-dark" role="group" aria-labelledby="dark-heading"></div>
       </section>
+      <label class="smart-setting"><span>Smart quick entry<small>Recognise English and Dutch task details</small></span><input id="smart-entry" type="checkbox" checked></label>
       <div class="settings-group">
         <button class="settings-toggle" id="family-panel-toggle" type="button" aria-expanded="false" aria-controls="family-panel">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 4a3.75 3.75 0 0 1 0 7.25M18 14a5 5 0 0 1 4 5v1M13 7.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0"/></svg>Family
@@ -228,20 +231,27 @@
         <section class="tips" id="shortcuts" hidden>
           <p>My Day includes overdue and due-today tasks from Personal and family tasks assigned to you. Choose tasks adds extra picks until midnight. New tasks here go to Personal.</p>
           <p>Set a priority when adding or editing a task. Use the filter icon to sort by priority, date or name without changing the saved order.</p>
-          <p>Tap + to add a task. You can assign a family member or set a due date, repeat schedule and reminder. Tap a task to change them. Completing a repeating task advances it to its next upcoming date.</p>
+          <p>Try “Buy milk tomorrow at 5pm urgent” or “Planten water geven elke zondag om 10:00”. Add @K for a member or #Shopping for an existing category. Tap Keep full title to save the words literally.</p>
+          <p>Tap + to add a task. Expand the popup to enter details manually. You can assign a family member or set a due date, repeat schedule and reminder. Tap a task to change them. Completing a repeating task advances it to its next upcoming date.</p>
           <p>Swipe right to complete or reopen. Swipe left or tap ⋯ for actions. Tap a title to edit its name, due date or category. Moving a task moves its subtasks too. Use + beside a task to add a subtask.</p>
           <p>Press / to search and Escape to clear. Search includes completed tasks.</p>
         </section>
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.17</span>
+        <span class="app-version">v1.18</span>
       </footer>
     </section>
   </main>
   <dialog id="task-dialog" aria-labelledby="task-dialog-title">
     <header>
-      <h2 id="task-dialog-title"></h2>
+      <h2 id="task-dialog-title" tabindex="-1" autofocus></h2>
+      <button id="task-expand" type="button" class="quiet-button" aria-controls="entry-fields" hidden>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>
+          <path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/>
+        </svg>
+      </button>
       <button id="task-close" type="button" class="quiet-button" aria-label="Close">×</button>
     </header>
   </dialog>

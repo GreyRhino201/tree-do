@@ -541,10 +541,15 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
       editor.append(note);
     }
   }
+  document.querySelector("#task-expand").hidden = Boolean(task);
+  const getTitle = task ? () => input.value.trim() : setupQuickEntry({
+    editor, input, due, priority, category, initial,
+    people: scope === "family" ? members : [], categories: parent ? [] : source.categories
+  });
   input.type = "text";
   input.id = "task";
   input.value = task?.title || "";
-  input.placeholder = "Task name";
+  if (!input.placeholder) input.placeholder = "Task name";
   input.maxLength = 200;
   input.required = true;
   input.setAttribute("aria-label", "Task name");
@@ -559,7 +564,7 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
   editor.onsubmit = async event => {
     event.preventDefault();
     if (saving || loading) return;
-    const title = input.value.trim();
+    const title = getTitle();
     if (!title) {
       error.textContent = "Enter a task name.";
       return;
@@ -1124,6 +1129,13 @@ function dueControl(host, task, members) {
     removeTime.hidden = early.parentElement.hidden = !remind.value;
     input.required = Boolean(repeat.value || remind.value);
   }
+  input.quickControls = { repeat, every, remind };
+  input.setAssignee = value => { assignee = value; markChoice(); };
+  input.refresh = () => {
+    clear.hidden = !input.value;
+    if (!remind.value) early.selectedIndex = 0;
+    update();
+  };
   input.details = () => {
     return {
       repeat: repeat.value || undefined, every: repeat.value ? Number(every.value) : undefined,

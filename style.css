@@ -159,6 +159,7 @@ body:has(#task-dialog[open]) { overflow: hidden; }
 #task-dialog::backdrop { background: #0006; }
 #task-dialog header { justify-content: space-between; }
 #task-dialog h2 { font-size: 1.15rem; margin: 0; }
+#task-dialog-title:focus { outline: none; }
 #task-close { font-size: 1.5rem; width: 44px; height: 44px; margin-right: -.5rem; }
 .title-editor {
   display: grid;
@@ -247,7 +248,7 @@ main { position: relative; }
 #lists {
   display: flex;
   align-items: center;
-  gap: clamp(.5rem, 4vw, 1.5rem);
+  gap: .25rem;
   border-bottom: 1px solid var(--rule);
 }
 #lists button {
@@ -255,15 +256,34 @@ main { position: relative; }
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: .4rem;
+  flex: 1 1 auto;
+  min-width: 44px;
   min-height: 44px;
-  padding: 0 .25rem;
+  padding: 0;
   color: var(--secondary);
   background: transparent;
   font-weight: 600;
   letter-spacing: -.015em;
 }
+/* Let the buttons share leftover space as each name slides open. */
+#lists button span {
+  width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-indent: .4rem;
+  text-align: left;
+  opacity: 0;
+}
+#personal-list { --label-width: 4.9em; }
+#family-list { --label-width: 3.9em; }
+#day-list { --label-width: 4.3em; }
+#settings-toggle { --label-width: 4.7em; }
+#lists :is([aria-pressed=true], button:focus-visible) span {
+  width: var(--label-width);
+  opacity: 1;
+}
 #lists svg {
+  flex-shrink: 0;
   width: 1.25rem;
   height: 1.25rem;
   fill: none;
@@ -283,16 +303,21 @@ main { position: relative; }
 }
 #lists [aria-pressed=true] { color: var(--accent); }
 #lists [aria-pressed=true]::after { transform: scaleX(1); }
-#lists #settings-toggle { margin-left: auto; flex: 0 0 44px; }
 #settings-toggle svg { width: 1.4rem; height: 1.4rem; }
-#lists button:active { background: var(--wash); }
+@media (hover: none) {
+  #lists button:active { background: var(--wash); }
+}
 @media (hover: hover) {
-  #lists button:hover { color: var(--accent); background: var(--wash); }
+  #lists button:hover span { width: var(--label-width); opacity: 1; }
+  #lists [aria-pressed=false]:hover::after {
+    background: var(--accent);
+    transform: scaleX(.5);
+  }
 }
 #load-status {
   position: absolute;
-  top: 14px;
-  right: 3rem;
+  top: 0;
+  right: 0;
   width: 16px;
   height: 16px;
   border: 2px solid var(--rule);
@@ -305,11 +330,11 @@ main { position: relative; }
 @keyframes loading-spin { to { transform: rotate(1turn); } }
 @keyframes loading-show { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: no-preference) {
+  #lists button span {
+    transition: width 260ms cubic-bezier(.25,.8,.25,1), opacity 150ms ease;
+  }
   #lists [aria-pressed]::after { transition: transform 150ms ease; }
   #load-status { animation: loading-spin .8s linear infinite, loading-show .12s .18s backwards; }
-}
-@media (max-width: 21rem) {
-  #lists button { padding: 0; gap: .25rem; }
 }
 #list-title, #settings-page h1 { font-size: 1.3rem; overflow-wrap: anywhere; }
 #family { font-size: .85rem; }
@@ -397,13 +422,9 @@ main { position: relative; }
   @keyframes filters-in { from { opacity: 0; transform: translateY(-4px); } }
 }
 @media (max-width: 30rem) {
-  #lists { gap: clamp(.25rem, 2vw, .65rem); }
-  #lists button { padding: 0; gap: .25rem; font-size: .86rem; white-space: nowrap; }
-  #lists [aria-pressed] { flex: 1; }
-  #lists:not([hidden]) + #load-status { top: 0; right: 0; width: 12px; height: 12px; }
-}
-@media (max-width: 23rem) {
-  #lists button:not(#settings-toggle) svg { display: none; }
+  #lists { gap: 0; }
+  #lists button { font-size: .84rem; }
+  #lists:not([hidden]) + #load-status { width: 12px; height: 12px; }
 }
 .due-panel, .task-category {
   font-size: .85rem;
@@ -607,3 +628,31 @@ main { position: relative; }
 }
 .member-choices button[aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent); background-color: var(--surface); }
 .member-choices .member-icon { width: 1.8rem; height: 1.8rem; margin: 0; border-radius: .45rem; }
+
+#task-dialog h2 { margin-right: auto; }
+#task-expand { display: grid; place-items: center; width: 44px; height: 44px; }
+#task-expand[aria-expanded=true] path:first-child,
+#task-expand[aria-expanded=false] path:last-child { display: none; }
+.entry-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: subgrid;
+  row-gap: .55rem;
+}
+.entry-preview { display: flex; flex-wrap: wrap; gap: .3rem; }
+.entry-preview:empty { display: none; }
+.entry-preview span {
+  overflow-wrap: anywhere;
+  color: var(--accent);
+  background: var(--wash);
+  font-size: .8rem;
+  padding: .2rem .45rem;
+  border-radius: .4rem;
+}
+.literal-entry { justify-self: start; font-size: .8rem; min-height: 32px; padding: 0 .25rem; }
+.smart-setting { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .35rem .25rem 1rem; font-weight: 600; }
+.smart-setting small { display: block; font-weight: 400; color: var(--secondary); margin-top: .15rem; }
+#smart-entry { min-height: 0; width: 1.2rem; height: 1.2rem; accent-color: var(--accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .entry-fields:not([hidden]) { animation: filters-in .14s ease-out; }
+}

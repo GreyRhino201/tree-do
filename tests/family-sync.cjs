@@ -53,7 +53,7 @@ async function client(t, id, server) {
   const dialog = window.document.querySelector("#task-dialog");
   dialog.showModal ??= () => { dialog.open = true; };
   dialog.close ??= () => { dialog.open = false; };
-  window.eval(read("app.js") + "\n" + read("family.js"));
+  window.eval(read("quick-entry.js") + "\n" + read("app.js") + "\n" + read("family.js"));
   const find = selector => window.document.querySelector(selector);
   await until(() => !find("#workspace").hidden);
   find("#family-list").click();
@@ -421,4 +421,77 @@ test("Settings keeps the tab bar and gives the active underline back to each lis
     active(tab);
     assert.equal(a("#workspace").hidden, false);
   }
+});
+
+function typeTitle(find, value) {
+  const input = find("#task");
+  input.value = value;
+  input.dispatchEvent(new input.ownerDocument.defaultView.Event("input", { bubbles: true }));
+}
+
+test("quick entry previews a combined task, preserves overrides and saves the clean title", async t => {
+  const server = shared();
+  const id = "aaaaaaaa-1111-4111-8111-111111111111";
+  server.data.members = [{ id, letter: "K", colour: "#126548" }];
+  server.data.board.categories = [{ id: 8, name: "Shopping list" }];
+  const a = await client(t, "a", server);
+  a("#new-task").click();
+  assert.ok(a("#entry-fields").hidden);
+  typeTitle(a, "Buy food tomorrow at 5pm @K #Shopping list high");
+  assert.equal(a(".entry-preview").children.length, 5);
+  a("#task-expand").click();
+  assert.equal(a("#entry-fields").hidden, false);
+  assert.equal(a(".title-editor input[type=time]").value, "17:00");
+  assert.equal(a("#task-priority").value, "High");
+  select(a, "#task-priority", "Low");
+  typeTitle(a, "Buy dog food tomorrow at 5pm @K #Shopping list high");
+  a("#task-expand").click();
+  a(".title-editor").requestSubmit();
+  await until(() => !a(".title-editor"));
+  const item = server.data.board.tasks[0];
+  assert.equal(item.title, "Buy dog food");
+  assert.equal(item.assignee, id);
+  assert.equal(item.categoryId, 8);
+  assert.equal(item.priority, "Low");
+  assert.equal(item.remind, "17:00");
+  a(".task-title").click();
+  assert.ok(a("#task-expand").hidden);
+  assert.equal(a("#task").value, item.title);
+});
+
+test("Dutch quick entry, literal mode, clearing and ambiguous tags", async t => {
+  const server = shared();
+  server.data.members = ["a","b"].map(c => ({ id: c.repeat(8) + "-1111-4111-8111-111111111111", letter:"K", colour:"#126548" }));
+  const a = await client(t, "a", server);
+  a("#new-task").click();
+  typeTitle(a, "Water geven elke zondag om 10:00 dringend");
+  assert.equal(a(".repeat-line select").value, "week");
+  assert.equal(new Date(a(".due-panel input[type=date]").value + "T12:00:00").getDay(), 0);
+  assert.equal(a("#task-priority").value, "Urgent");
+  typeTitle(a, "Water plants every 3 days");
+  assert.equal(a(".interval input").value, "3");
+  assert.equal(a(".due-panel input[type=time]").value, "");
+  typeTitle(a, "Ask @K");
+  assert.equal(a(".entry-preview").children.length, 0);
+  typeTitle(a, "The Day After Tomorrow");
+  a(".literal-entry").click();
+  assert.equal(a(".due-panel input[type=date]").value, "");
+  a(".title-editor").requestSubmit();
+  await until(() => !a(".title-editor"));
+  assert.deepEqual(server.data.board.tasks[0].title, "The Day After Tomorrow");
+});
+
+test("calendar dates, ordinal rollover and midnight use local civil days", async t => {
+  const a = await client(t, "a", shared());
+  const win = a("#workspace").ownerDocument.defaultView;
+  const parse = win.eval(read("quick-entry.js").split("const smartEntry =")[0] + "\nparseQuickEntry");
+  const now = new Date(2028, 1, 28, 23, 55);
+  const entry = text => parse(text, [], [], now);
+  assert.equal(entry("Call tmr").dueBy, "2028-02-29");
+  assert.equal(entry("Bel overmorgen").dueBy, "2028-03-01");
+  assert.equal(entry("Pay on the 31st").dueBy, "2028-03-31");
+  assert.equal(entry("Call at 12am").remind, "00:00");
+  assert.equal(entry("Call at 12pm").remind, "12:00");
+  assert.equal(entry("Call at 25:00").title, "Call at 25:00");
+  assert.equal(entry("Book #Unknown").title, "Book #Unknown");
 });
