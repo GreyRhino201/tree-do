@@ -665,24 +665,18 @@ main { position: relative; }
 .moving-tasks, .moving-tasks button { cursor: grabbing; user-select: none; }
 .moving-tasks #undo-bar { visibility: hidden; }
 .moving-task { opacity: .4; }
-.move-preview {
-  position: fixed;
-  z-index: 8;
-  pointer-events: none;
-  max-width: min(80vw, 22rem);
-  padding: .55rem .85rem;
-  font-size: .88rem;
-  font-weight: 600;
-  color: var(--on-accent);
+.drop-before, .drop-after { position: relative; }
+.drop-before::before, .drop-after::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 3px;
   background: var(--accent);
-  border-radius: .6rem;
-  box-shadow: 0 4px 16px #0003;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 1;
 }
-.drop-before { box-shadow: 0 -3px var(--accent); }
-.drop-after { box-shadow: 0 3px var(--accent); }
+.drop-before::before { top: calc(-.11rem - 1.5px); }
+.drop-after::after { bottom: calc(-.11rem - 1.5px); }
 .drop-inside { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: .5rem; }
 .drop-inside .task-content, .category-heading.drop-inside { background: var(--wash); }
 .drop-uncategorized {

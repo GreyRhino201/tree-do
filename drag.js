@@ -62,7 +62,11 @@ function cancelTaskHold() {
   cancelAnimationFrame(hold.frame);
   hold.marker?.classList.remove("drop-before", "drop-after", "drop-inside");
   hold.row.classList.remove("moving-task");
-  hold.ghost?.remove();
+  clearTimeout(hold.openTimer);
+  for (const [container, entry] of hold.opened) {
+    clearTimeout(entry.closeTimer);
+    setPanel(entry.panel, entry.toggle, false);
+  }
   hold.extra?.remove();
   document.body.classList.remove("moving-tasks");
   if (hold.row.hasPointerCapture(hold.pointer)) hold.row.releasePointerCapture(hold.pointer);
@@ -72,7 +76,7 @@ function startTaskHold(event, row, onLift) {
   if (!event.isPrimary || event.button !== 0 || !event.target.closest(".task-title") ||
       row.classList.contains("actions-open") || saving || loading || taskHold) return;
   const hold = taskHold = {
-    row, pointer: event.pointerId, id: Number(row.dataset.id),
+    opened: new Map(), row, pointer: event.pointerId, id: Number(row.dataset.id),
     x: event.clientX, y: event.clientY
   };
   hold.timer = setTimeout(() => {
@@ -82,11 +86,7 @@ function startTaskHold(event, row, onLift) {
     row.setPointerCapture(hold.pointer);
     row.classList.add("moving-task");
     document.body.classList.add("moving-tasks");
-    const ghost = hold.ghost = document.createElement("div");
-    ghost.className = "move-preview";
-    ghost.setAttribute("role", "status");
-    ghost.textContent = "Move · " + row.dataset.title;
-    document.body.append(ghost);
+    hold.active = true;
     if (!list.querySelector('section[data-category="0"]:not([hidden])')) {
       const extra = hold.extra = document.createElement("div");
       extra.className = "drop-uncategorized";
@@ -97,8 +97,7 @@ function startTaskHold(event, row, onLift) {
   }, 420);
 }
 
-function dropAt(hold) {
-  let hit = document.elementFromPoint(hold.x, hold.y);
+function dropAt(hold, hit = document.elementFromPoint(hold.x, hold.y)) {
   // Aiming directly between rows can land in the narrow gap outside either row.
   if (hit && list.contains(hit) && !hit.closest(".task-surface, .category-heading, button")) {
     for (const offset of [4, -4]) {
@@ -110,11 +109,10 @@ function dropAt(hold) {
     }
   }
   if (!hit || hold.row.contains(hit)) return;
-  if (hit === hold.extra) return { marker: hit, categoryId: 0, label: "Move to Uncategorized" };
+  if (hit === hold.extra) return { marker: hit, categoryId: 0 };
   if (!list.contains(hit)) return;
   const heading = hit.closest(".category-heading");
-  if (heading) return { marker: heading, categoryId: Number(heading.parentElement.dataset.category),
-    label: "Move to " + heading.querySelector(".category-fold").textContent };
+  if (heading) return { marker: heading, categoryId: Number(heading.parentElement.dataset.category) };
   if (!hit.closest(".task-surface, .task-branch > button")) return;
   const target = hit.closest("li[data-id]");
   if (!target) return;
@@ -122,36 +120,70 @@ function dropAt(hold) {
   const rect = surface.getBoundingClientRect();
   const fraction = (hold.y - rect.top) / rect.height;
   const id = Number(target.dataset.id);
-  const name = target.dataset.title;
   const childButton = hit.closest(".task-branch > button");
   if (childButton || (fraction >= .3 && fraction <= .7)) {
-    if (!fitsBranch(board.tasks, hold.id, id)) return { label: "Maximum of three levels" };
-    return { marker: childButton || surface, parentId: id, label: "Under " + name };
+    if (!fitsBranch(board.tasks, hold.id, id)) return;
+    return { marker: childButton || surface, parentId: id };
   }
   const parent = target.parentElement.closest("li[data-id]");
   const parentId = parent ? Number(parent.dataset.id) : undefined;
-  if (!fitsBranch(board.tasks, hold.id, parentId)) return { label: "Maximum of three levels" };
-  if (target.dataset.done !== hold.row.dataset.done) return { label: "Keep completed tasks together" };
+  if (!fitsBranch(board.tasks, hold.id, parentId)) return;
+  if (target.dataset.done !== hold.row.dataset.done) return;
   const after = fraction > .7;
-  return { marker: after ? target : surface, anchorId: id, after, parentId,
-    categoryId: Number(target.closest("section").dataset.category), label: (after ? "After " : "Before ") + name };
+  return { marker: target, anchorId: id, after, parentId,
+    categoryId: Number(target.closest("section").dataset.category) };
+}
+
+// Peek without changing the saved expansion state. Each open ancestor has
+// its own grace period so moving into a child keeps the whole path visible.
+function trackHover(hold, hit, drop) {
+  for (const [container, entry] of hold.opened) {
+    if (container.contains(hit)) {
+      clearTimeout(entry.closeTimer);
+      entry.closeTimer = null;
+    } else if (!entry.closeTimer) {
+      entry.closeTimer = setTimeout(() => {
+        hold.opened.delete(container);
+        setPanel(entry.panel, entry.toggle, false, true);
+        // Closing a branch can move the next drop target under a still pointer.
+        const refresh = () => { if (taskHold === hold) previewDrop(hold); };
+        const animation = transitions.get(entry.panel);
+        if (animation) animation.addEventListener("finish", refresh, { once: true });
+        else refresh();
+      }, 1000);
+    }
+  }
+
+  const toggle = !drop?.anchorId && drop?.marker.querySelector(".task-fold[aria-expanded=false], .category-fold[aria-expanded=false]");
+  if (!toggle) {
+    clearTimeout(hold.openTimer);
+    hold.hover = null;
+    return;
+  }
+  if (hold.hover === toggle) return;
+  clearTimeout(hold.openTimer);
+  hold.hover = toggle;
+  const panel = document.getElementById(toggle.getAttribute("aria-controls"));
+  if (!panel?.querySelector(":scope > li:not([hidden]), :scope > ul > li:not([hidden])")) return;
+  hold.openTimer = setTimeout(() => {
+    if (taskHold !== hold || !drop.marker.contains(document.elementFromPoint(hold.x, hold.y))) return;
+    hold.opened.set(panel.parentElement, { panel, toggle });
+    setPanel(panel, toggle, true, true);
+  }, 1000);
 }
 
 function previewDrop(hold) {
-  const drop = dropAt(hold);
+  const hit = document.elementFromPoint(hold.x, hold.y);
+  const drop = dropAt(hold, hit);
   hold.marker?.classList.remove("drop-before", "drop-after", "drop-inside");
   hold.marker = drop?.marker;
   hold.marker?.classList.add(drop.anchorId ? (drop.after ? "drop-after" : "drop-before") : "drop-inside");
-  const hint = drop?.label || (hold.moved ? "Release to cancel" : "Move · " + hold.row.dataset.title);
-  if (hold.ghost.textContent !== hint) hold.ghost.textContent = hint;
-  const x = Math.max(12, Math.min(hold.x - hold.ghost.offsetWidth / 2, innerWidth - hold.ghost.offsetWidth - 12));
-  hold.ghost.style.left = x + "px";
-  hold.ghost.style.top = (hold.y < 85 ? hold.y + 32 : hold.y - 72) + "px";
+  trackHover(hold, hit, drop);
 }
 
 function scrollWhileDragging() {
   const hold = taskHold;
-  if (!hold?.ghost) return;
+  if (!hold?.active) return;
   hold.frame = null;
   const speed = hold.y < 90 ? hold.y - 90 : Math.max(0, hold.y - innerHeight + 60);
   if (!speed) return;
@@ -193,7 +225,7 @@ async function commitDrop(id, drop) {
 document.addEventListener("pointermove", event => {
   const hold = taskHold;
   if (event.pointerId !== hold?.pointer) return;
-  if (!hold.ghost) {
+  if (!hold.active) {
     if (Math.hypot(event.clientX - hold.x, event.clientY - hold.y) >= 8) cancelTaskHold();
     return;
   }
@@ -206,7 +238,7 @@ document.addEventListener("pointermove", event => {
 
 // Let ordinary vertical swipes scroll until the hold has actually lifted a task.
 list.addEventListener("touchmove", event => {
-  if (taskHold?.ghost && event.cancelable) event.preventDefault();
+  if (taskHold?.active && event.cancelable) event.preventDefault();
 }, { passive: false });
 list.addEventListener("contextmenu", event => {
   if (taskHold && event.target.closest(".task-title")) event.preventDefault();
@@ -216,7 +248,7 @@ document.addEventListener("pointerup", event => {
   if (event.pointerId !== hold?.pointer) return;
   hold.x = event.clientX;
   hold.y = event.clientY;
-  const drop = hold.ghost && hold.moved && dropAt(hold);
+  const drop = hold.active && hold.moved && dropAt(hold);
   cancelTaskHold();
   if (drop?.marker) commitDrop(hold.id, drop);
 }, true);
