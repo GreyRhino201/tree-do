@@ -1,0 +1,94 @@
+// Run with Node 24. No real credentials, calendars or external network.
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { stripTypeScriptTypes } = require("node:module");
+const source = stripTypeScriptTypes(readFileSync(__dirname + "/../supabase/functions/google-calendar-callback/index.ts","utf8"));
+
+function handler(mock) {
+  let serve;
+  const env = {
+    GOOGLE_CLIENT_ID:"test.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET:"test-only-secret",
+    SUPABASE_URL:"https://example.invalid", SUPABASE_SERVICE_ROLE_KEY:"test"
+  };
+  new Function("Deno","fetch",source)({
+    env:{ get:key=>env[key] }, serve:fn=>{serve=fn;}
+  },async (url,options)=>{
+    if (url.endsWith("/auth/v1/user")) return Response.json({id:"verified",email_confirmed_at:"2026-01-01"});
+    if (url.endsWith("/token")) return Response.json({access_token:"test-access"});
+    return Response.json(await mock(url,options));
+  });
+  return async (body, signedIn=true) => serve(new Request("https://example.invalid",{
+    method:"POST",headers:signedIn?{Authorization:"Bearer test"}:{},body:JSON.stringify(body)
+  }));
+}
+
+test("Calendar authorization requests calendar list and event access and refuses missing or expired state",async()=>{
+  const send = handler((url,options)=>{
+    const {actor,operation}=JSON.parse(options.body);
+    assert.equal(actor,"verified");
+    if (operation==="begin") return true;
+    assert.equal(operation,"consume");
+    return null;
+  });
+  assert.equal((await send({action:"start"},false)).status,401);
+  const {url,state}=await (await send({action:"start",actor:"another"})).json();
+  const params=new URL(url).searchParams;
+  assert.equal(params.get("state"),state);
+  assert.equal(params.get("code_challenge_method"),"S256");
+  assert.deepEqual(params.get("scope").split(" ").map(s=>s.split("/").pop()),["calendar.calendarlist.readonly","calendar.events"]);
+  const stale=await send({action:"finish",state,code:"invalid"});
+  assert.equal(stale.status,400);
+  assert.match((await stale.json()).error,/expired/);
+});
+
+test("Only the owner can choose the family destination",async()=>{
+  const send=handler(()=>({owner:false,link:"my-link"}));
+  assert.equal((await send({action:"save",link:"my-link",shared:"rogue",owner:true})).status,403);
+});
+
+test("Family reads only its selected calendar and keeps private titles hidden",async()=>{
+  const send=handler((url,options)=>{
+    if (url.endsWith("/tree_do_google")) {
+      assert.equal(JSON.parse(options.body).operation,"family");
+      return {token:"secret",shared:{id:"home",name:"Shared",key:"dest"}};
+    }
+    const event={start:{date:"2026-03-28"},end:{date:"2026-03-29"},summary:"Sensitive"};
+    assert(url.includes("/home/"));
+    return {items:[{...event,visibility:"private"},{...event,summary:"Shopping"}]};
+  });
+  const reply=await send({action:"events",family:"test",start:"2026-03-01",end:"2026-04-01"});
+  const data=await reply.json();
+  assert.deepEqual(data.destination,{name:"Shared",key:"dest"});
+  assert.deepEqual(data.events.map(e=>e.title),["Busy","Shopping"]);
+  assert.doesNotMatch(JSON.stringify(data),/Sensitive|secret|test-access/);
+});
+
+test("Google inserts use only server-selected calendars, handle midnight and retry without a new ID",async()=>{
+  const writes=[];
+  const send=handler((url,options)=>{
+    if(url.endsWith("/tree_do_google")) {
+      const shared=JSON.parse(options.body).operation==="family";
+      return shared ? {shared:{id:"home@example.com",key:"family-key"},token:"secret"} :
+        {personal:{id:"private",key:"personal-key"},token:"mine"};
+    }
+    writes.push({url,body:JSON.parse(options.body)});
+    return {id:"ok"};
+  });
+  const event={date:"2026-03-23",title:"Swimming",from:1435,to:1440,timeZone:"Europe/Amsterdam",
+    repeat:"week",every:2,weekdays:[0,2],until:"2026-04-08T21:59:59Z",requestId:crypto.randomUUID(),
+    attendees:[{email:"other@example.invalid"}]};
+  const body={action:"create",key:"family-key",family:"family",id:"rogue",event};
+  assert.equal((await send({...body,key:"stale"})).status,400);
+  assert.equal((await send({...body,event:{...event,from:1436}})).status,400);
+  assert.equal(writes.length,0);
+  assert.equal((await send(body)).status,200);
+  assert.equal((await send(body)).status,200);
+  assert.equal((await send({...body,key:"personal-key",family:null})).status,200);
+  assert.match(writes[0].url,/home%40example.com\/events/);
+  assert.match(writes[2].url,/private\/events/);
+  assert.equal(writes[0].body.id,writes[1].body.id);
+  assert.equal(writes[0].body.attendees,undefined);
+  assert.equal(writes[0].body.end.dateTime,"2026-03-24T00:00:00");
+  assert.deepEqual(writes[0].body.recurrence,["RRULE:FREQ=WEEKLY;INTERVAL=2;WKST=MO;BYDAY=MO,WE;UNTIL=20260408T215959Z"]);
+});

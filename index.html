@@ -14,6 +14,7 @@
   <script src="./app.js" defer></script>
   <script src="./drag.js" defer></script>
   <script src="./schedule.js" defer></script>
+  <script src="./google.js" defer></script>
   <script src="./family.js" defer></script>
 </head>
 <body>
@@ -22,6 +23,7 @@
       <h1>Tree Do</h1>
       <form id="login" hidden>
         <h2>Sign in to your lists</h2>
+        <p class="tips">Tree Do is invitation-only. Use your existing account or the email address your family invited.</p>
         <label for="email">Your email</label>
         <div class="row">
           <input id="email" type="email" autocomplete="email" required placeholder="you@example.com">
@@ -118,11 +120,12 @@
         <button id="reload-app" type="button">Reload</button>
       </p>
       <section id="calendar" aria-label="Task calendar" hidden>
+        <div id="google-message" role="status"></div>
         <div id="calendar-modes" hidden>
           <button type="button" id="month-mode" aria-pressed="true">Month</button>
           <button type="button" id="schedule-mode" aria-pressed="false">Week</button>
         </div>
-        <section id="schedule" aria-label="Family schedule" hidden>
+        <section id="schedule" aria-label="Schedule" hidden>
           <div class="month-nav">
             <button type="button" id="schedule-prev" aria-label="Previous period">‹</button>
             <h2 id="schedule-label" aria-live="polite"></h2>
@@ -249,32 +252,23 @@
               <button type="button" id="push-test" hidden>Test</button></div>
           </form>
         </section>
-        <section id="backup-section">
-          <button class="settings-toggle" id="backup-toggle" type="button" aria-expanded="false" aria-controls="backup-actions">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v5H3zM5 9v11h14V9M10 13h4"/></svg><span id="backup-label">Backups</span>
-          </button>
-          <div id="backup-actions" class="row" hidden>
-            <button id="export" type="button" disabled>Export backup</button>
-            <button id="import" type="button" disabled>Import backup</button>
-            <input id="backup-file" type="file" accept=".json,application/json" hidden>
-          </div>
+        <button class="settings-toggle" id="google-toggle" type="button" aria-expanded="false" aria-controls="google-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h3m2 0h3"/></svg>Google Calendar
+        </button>
+        <section id="google-panel" hidden>
+          <p id="google-status" role="status"></p>
+          <div id="google-actions"></div>
         </section>
         <button class="settings-toggle" id="shortcuts-toggle" type="button" aria-expanded="false" aria-controls="shortcuts">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l2 2 3-4M12 6h9M4 12l2 2 3-4M12 13h9M4 19l2 2 3-4M12 20h9"/></svg>Task shortcuts
         </button>
         <section class="tips" id="shortcuts" hidden>
-          <p>My Day includes overdue and due-today tasks from Personal and family tasks assigned to you. Choose tasks adds extra picks until midnight. New tasks here go to Personal.</p>
-          <p>Set a priority when adding or editing a task. Use the filter icon to sort by priority, date or name without changing the saved order.</p>
-          <p>Try “Buy milk tomorrow at 5pm urgent” or “Planten water geven elke zondag om 10:00”. Add @K for a member or #Shopping for an existing category. Tap Keep full title to save the words literally.</p>
-          <p>Tap + to add a task. Expand the popup to enter details manually. You can assign a family member or set a due date, repeat schedule and reminder. Tap a task to change them. Completing a repeating task advances it to its next upcoming date.</p>
-          <p>Hold a task name to drag it. Drop on a line to reorder, on a task to nest it, or on a category heading to move it. Hover for a second to open a collapsed task or category. Move away to close it again. Reordering switches to manual order. Release away from a target to cancel.</p>
-          <p>Swipe right to complete or reopen. Swipe left or tap ⋯ for actions. Tap a title to edit its name, due date or category. Moving a task moves its subtasks too. Use + beside a task to add a subtask.</p>
-          <p>Press / to search and Escape to clear. Search includes completed tasks.</p>
+          <p>Use <strong>@K</strong> to assign a family member by letter and <strong>#Shopping</strong> to choose an existing category.</p>
         </section>
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.22</span>
+        <span class="app-version">v1.23</span>
       </footer>
     </section>
   </main>
@@ -290,13 +284,19 @@
       <button id="task-close" type="button" class="quiet-button" aria-label="Close">×</button>
     </header>
   </dialog>
+  <dialog id="google-detail" aria-labelledby="google-event-name">
+    <h2 id="google-event-name"></h2>
+    <p></p>
+    <form method="dialog"><button>Close</button></form>
+  </dialog>
   <dialog id="block-dialog" aria-labelledby="block-heading">
     <header>
       <h2 id="block-heading" tabindex="-1" autofocus>New time block</h2>
       <button id="block-close" class="quiet-button" type="button" aria-label="Close">×</button>
     </header>
     <form id="block-form">
-      <label>Family task<select id="block-task"></select></label>
+      <label>Calendar<select id="block-calendar"></select></label>
+      <label>Task<select id="block-task"></select></label>
       <input id="block-title" maxlength="200" required type="text" placeholder="Activity name" aria-label="Activity name">
       <label>Start date<input type="date" id="block-start" min="0001-01-01" max="9999-12-31" required></label>
       <div class="clock-row">From <div><select id="from-hour" aria-label="Start hour"></select> : <select id="from-minute" aria-label="Start minute"></select></div></div>

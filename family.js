@@ -84,7 +84,6 @@ function clearList() {
   byId("invite").hidden = true;
   byId("family-title").textContent = "Family";
   byId("invitations").replaceChildren();
-  setPanel(backupActions, backupToggle, false);
 }
 
 function hasDraft() {
@@ -155,9 +154,9 @@ async function loadList(scope, params = {}, background = false, navigate = false
     if (background && !changed) return;
     // Keep editors intact. Saving will pick up the newer revision.
     if (background && board && data.board && hasDraft()) return;
-    const next = data.board && readBackup(JSON.stringify({ ...data.board, version: 2 }));
+    const next = data.board && validateBoard(data.board);
     const nextFamily = shared?.board ? { id: shared.id, revision: shared.revision,
-      board: readBackup(JSON.stringify({ ...shared.board, version: 2 })) } : undefined;
+      board: validateBoard(shared.board) } : undefined;
     if (discard || switching || !data.board || data.id !== familyId) clearList();
     dayFamily = nextFamily;
     currentList = scope;
@@ -185,9 +184,8 @@ async function loadList(scope, params = {}, background = false, navigate = false
     viewToggle.hidden = newCategory.hidden = scope === "day";
     add.title = scope === "day" ? "New personal task" : scheduleVisible() ? "Add time block" : "New task";
     byId("workspace").hidden = settingsOpen;
-    byId("backup-section").hidden = false;
     if ((navigate && settingsOpen) || params.action === "create" || params.action === "join") closeSettings();
-    add.disabled = exportButton.disabled = importButton.disabled = newCategory.disabled = false;
+    add.disabled = newCategory.disabled = false;
     if (changed || discard) {
       dismissUndo();
       render();
@@ -227,13 +225,13 @@ async function saveBoard(operation, undo, scope) {
       if (!latest.board || latest.id !== target) throw Error("List access changed. Refresh your list.");
       expected = latest.revision;
       if (expected !== initialRevision) {
-        base = readBackup(JSON.stringify({ ...latest.board, version: 2 }));
+        base = validateBoard(latest.board);
       }
     }
 
     const next = structuredClone(base);
     operation(next.tasks, next.categories, base !== original, next);
-    const payload = readBackup(JSON.stringify({ ...next, version: 2 }));
+    const payload = validateBoard(next);
     const args = { expected, payload };
     if (scope === "family") Object.assign(args, { action: "save", target });
     let result;
@@ -329,6 +327,9 @@ byId("logout").onclick = async () => {
 auth.onAuthStateChange((event, session) => {
   if (event !== "INITIAL_SESSION" && session?.user.id === userId) return;
   if (userId && userId !== session?.user.id) {
+    googleActions.replaceChildren();
+    googleStatus.textContent = "";
+    byId("google-detail").close();
     requestNumber++;
     settingsOpen = false;
     byId("settings-page").hidden = true;
@@ -353,7 +354,7 @@ auth.onAuthStateChange((event, session) => {
   updateTabs();
   byId("identity").textContent = session?.user.email || "";
   notice.textContent = "";
-  if (userId) setTimeout(() => loadList("personal"), 0);
+  if (userId) setTimeout(() => loadList("personal").then(finishGoogle), 0);
   else if (location.hash.includes("error=") || location.search.includes("error=")) {
     notice.textContent = "That sign-in link has expired or is invalid. Request a new email.";
     history.replaceState(null, "", appUrl);
@@ -438,8 +439,6 @@ async function openSettings(existing) {
   updateTabs();
   byId("workspace").hidden = true;
   byId("settings-page").hidden = false;
-  byId("backup-section").hidden = !board || currentList === "day";
-  byId("backup-label").textContent = currentList === "family" ? "Family backups" : "Personal backups";
   byId("family").hidden = byId("setup").hidden = true;
   byId("family-loading").hidden = false;
   byId("family-loading").textContent = "Loading family…";
@@ -463,6 +462,7 @@ async function openSettings(existing) {
 function closeSettings() {
   settingsRequest++;
   settingsOpen = false;
+  if (!calendar.hidden && !googlePeriod) reloadGoogle();
   byId("settings-page").hidden = true;
   updateTabs();
   byId("workspace").hidden = !board;

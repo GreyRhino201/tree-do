@@ -11,11 +11,6 @@ const completedToggle = document.querySelector("#completed-toggle");
 const undoBar = document.querySelector("#undo-bar");
 const undoMessage = document.querySelector("#undo-message");
 const undoButton = document.querySelector("#undo");
-const backupToggle = document.querySelector("#backup-toggle");
-const backupActions = document.querySelector("#backup-actions");
-const exportButton = document.querySelector("#export");
-const importButton = document.querySelector("#import");
-const backupFile = document.querySelector("#backup-file");
 let showCompleted = false;
 let undoEntry;
 let undoTimer;
@@ -351,12 +346,10 @@ undoButton.onclick = () => {
   });
 };
 
-function readBackup(text) {
-  const data = JSON.parse(text);
-  if (![1, 2].includes(data?.version) || !Array.isArray(data.tasks) ||
-      (data.version === 2 && !Array.isArray(data.categories))) throw new Error("Invalid backup");
+function validateBoard(data) {
+  if (!Array.isArray(data?.tasks) || !Array.isArray(data.categories)) throw new Error("Invalid task list");
   const categories = new Map();
-  for (const category of data.version === 2 ? data.categories : []) {
+  for (const category of data.categories) {
     if (!category || !Number.isSafeInteger(category.id) || category.id < 1 ||
         categories.has(category.id) || typeof category.name !== "string" ||
         !category.name.trim() || category.name.length > 80) throw new Error("Invalid category");
@@ -396,11 +389,11 @@ function readBackup(text) {
       clean[key] = task[key];
     }
     if (task.parentId != null) clean.parentId = task.parentId;
-    if (data.version === 2 && task.categoryId != null) {
+    if (task.categoryId != null) {
       if (task.parentId != null || !categories.has(task.categoryId)) throw new Error("Invalid task category");
       clean.categoryId = task.categoryId;
     }
-    if (data.version === 2 && task.position != null) {
+    if (task.position != null) {
       if (!Number.isSafeInteger(task.position) || task.position < 0 || task.parentId != null) {
         throw new Error("Invalid task position");
       }
@@ -431,62 +424,6 @@ for (const toggle of document.querySelectorAll(".settings-toggle")) {
   const panel = document.getElementById(toggle.getAttribute("aria-controls"));
   toggle.onclick = () => setPanel(panel, toggle, toggle.getAttribute("aria-expanded") !== "true", true);
 }
-
-exportButton.onclick = async () => {
-  try {
-    const state = { tasks: board.tasks, categories: board.categories, blocks: board.blocks };
-    const blob = new Blob([JSON.stringify({ version: 2, ...state }, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "tree-do-" + currentList + "-backup.json";
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-  } catch {
-    status.textContent = "Could not export the backup.";
-  }
-};
-
-importButton.onclick = () => backupFile.click();
-backupFile.onchange = async () => {
-  const sourceBoard = board;
-  const file = backupFile.files[0];
-  backupFile.value = "";
-  if (!file) return;
-  let backup;
-  try {
-    backup = readBackup(await file.text());
-  } catch {
-    notice.textContent = "This file is not a valid Tree Do backup.";
-    return;
-  }
-  if (board !== sourceBoard) return;
-  for (const item of backup.tasks) {
-    for (const key of ["assignee", "completedBy"]) {
-      if (currentList !== "family" || !members.some(member => member.id === item[key])) delete item[key];
-    }
-  }
-  if (backup.blocks?.length && currentList !== "family") {
-    notice.textContent = "Restore a calendar backup from the Family tab.";
-    return;
-  }
-  const destination = currentList === "family" ? "the shared list for everyone in this family" : "your personal list";
-  if (!confirm(`Replace ${destination} with ${backup.tasks.length} tasks and ${backup.categories.length} categories?${currentList === "family" ? " Calendar will contain " + (backup.blocks?.length || 0) + " time blocks." : ""}`)) return;
-  if (await save((tasks, categories, changed, next) => {
-    requireUnchanged(!changed);
-    delete next.myDay;
-    if (currentList === "family") next.blocks = backup.blocks || [];
-    tasks.splice(0, tasks.length, ...backup.tasks);
-    categories.splice(0, categories.length, ...backup.categories);
-  })) {
-    resetView();
-    render();
-    status.textContent = "Backup restored.";
-    closeSettings();
-  }
-};
 
 function resetView() {
   categoryNames.clear();
@@ -1203,7 +1140,7 @@ const days = document.querySelector("#days");
 let selectedDay = dayKey(new Date());
 
 function showCalendar(open, mode = false) {
-  setScheduleMode(open && mode && currentList === "family");
+  setScheduleMode(open && mode && currentList !== "day");
   closeOpenRow?.();
   calendar.hidden = !open;
   document.querySelector("#list-view").hidden = open;
@@ -1211,7 +1148,7 @@ function showCalendar(open, mode = false) {
   viewToggle.setAttribute("aria-label", viewToggle.title);
   viewToggle.setAttribute("aria-expanded", String(open));
   if (open) renderCalendar();
-  else agenda.replaceChildren();
+  else { resetGoogle(); agenda.replaceChildren(); }
 }
 
 function resetCalendar() {
@@ -1244,6 +1181,9 @@ function renderCalendar() {
   const today = dayKey(new Date());
   const date = asDay(selectedDay);
   const month = selectedDay.slice(0, 7);
+  const following = asDay(month+"-01");
+  following.setMonth(following.getMonth()+1);
+  googleRange(month+"-01",dayKey(following));
   const scheduled = new Map();
   for (const task of board.tasks) {
     if (!matchesFilters(task)) continue;
@@ -1261,6 +1201,7 @@ function renderCalendar() {
     const key = dayKey(date);
     const entries = scheduled.get(key) || [];
     const blocks = blocksOn(key);
+    const external = googleOn(key).length;
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = date.getDate();
@@ -1269,10 +1210,10 @@ function renderCalendar() {
     if (date.getDate() === 1) button.style.gridColumnStart = (date.getDay() + 6) % 7 + 1;
     const pending = entries.filter(task => !task.done).length;
     button.setAttribute("aria-label", fullDay.format(date) + ", " + pending + " open, " +
-      (entries.length - pending) + " completed, " + blocks.length + " time blocks");
-    if (entries.length || blocks.length) {
+      (entries.length - pending) + " completed, " + blocks.length + " time blocks, " + external + " Google events");
+    if (entries.length || blocks.length || external) {
       const count = document.createElement("span");
-      count.textContent = pending + blocks.length || "✓";
+      count.textContent = pending + blocks.length + external || "✓";
       count.className = pending && key < today ? "late" : "";
       button.append(count);
     }
@@ -1294,7 +1235,18 @@ function renderCalendar() {
     row.append(blockRow(block, false));
     agenda.append(row);
   }
-  document.querySelector("#day-empty").hidden = items.length + blocks.length > 0;
+  const external = googleOn(selectedDay);
+  for (const event of external) {
+    const row = document.createElement("li");
+    const button = googleRow(event);
+    button.className = "block-row";
+    const meta = document.createElement("small");
+    meta.textContent = "Google Calendar · " + (event.allDay ? "All day" : clockTime(event.from) + "–" + clockTime(event.to));
+    button.append(meta);
+    row.append(button);
+    agenda.append(row);
+  }
+  document.querySelector("#day-empty").hidden = items.length + blocks.length + external.length > 0;
   for (const task of items.sort(displayOrder)) {
     const parents = [];
     let root = task;

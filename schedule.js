@@ -63,7 +63,7 @@ function occursOn(block, key) {
 }
 
 function blocksOn(key) {
-  if (currentList !== "family") return [];
+  if (currentList === "day") return [];
   return (board.blocks || []).filter(block => occursOn(block, key)).sort((a,b) => a.from - b.from);
 }
 
@@ -118,6 +118,7 @@ function resetSchedule() {
   blockForm.reset();
   blockTask.replaceChildren();
   editingBlock = undefined;
+  eventForm = undefined;
   calendarGroup.hidden = true;
   blockList.replaceChildren();
   setPanel(blockList, blockFold, true);
@@ -126,7 +127,7 @@ function resetSchedule() {
 }
 
 function setScheduleMode(active) {
-  document.querySelector("#calendar-modes").hidden = currentList !== "family";
+  document.querySelector("#calendar-modes").hidden = currentList === "day";
   schedule.hidden = !active;
   document.querySelector("#month-view").hidden = active;
   scheduleMode.textContent = dayLayout.matches ? "Day" : "Week";
@@ -176,6 +177,7 @@ function renderSchedule() {
   const count = dayLayout.matches ? 1 : 7;
   const first = count === 1 ? selectedDay : shiftDate(selectedDay, -weekday(selectedDay));
   const last = shiftDate(first, count - 1);
+  googleRange(first,shiftDate(first,count));
   document.querySelector("#schedule-label").textContent = count === 1 ?
     fullDay.format(asDay(first)) : shortDay.format(asDay(first)) + " – " + shortDay.format(asDay(last)) + " " + last.slice(0,4);
   const oldScroll = scheduleScroll.scrollTop;
@@ -211,6 +213,10 @@ function renderSchedule() {
       openBlock(null, key, Math.min(1435, Math.max(0, minute)));
     };
     const entries = blocksOn(key).map(block => ({ from: block.from, to: block.to, block }));
+    for (const event of googleOn(key)) {
+      if (event.allDay) heading.append(googleRow(event));
+      else entries.push({from:event.from,to:event.to,external:event});
+    }
     for (const task of board.tasks) {
       if (!task.dueBy || task.done || !matchesFilters(task)) continue;
       const reminder = task.remind && (task.early ? shiftDate(task.dueBy, -1) : task.dueBy);
@@ -227,14 +233,18 @@ function renderSchedule() {
     }
     assignLanes(entries);
     for (const entry of entries) {
-      const { from, to, lane, lanes, block, task } = entry;
+      const { from, to, lane, lanes, block, task, external } = entry;
       const button = document.createElement("button");
-      button.className = block ? "time-block" : "reminder-line";
-      const title = block ? blockName(block) : task.title;
-      const time = clockTime(from) + (block ? "–" + clockTime(to) : "");
+      button.className = task ? "reminder-line" : "time-block";
+      if (external) {
+        button.classList.add("google-block");
+        button.style.borderColor = external.colour || "var(--accent)";
+      }
+      const title = block ? blockName(block) : (external || task).title;
+      const time = clockTime(from) + (task ? "" : "–" + clockTime(to));
       button.title = time + " " + title;
       button.setAttribute("aria-label", button.title);
-      button.textContent = block ? title : time + ' ' + title;
+      button.textContent = task ? time + ' ' + title : title;
       if (to - from >= 20) {
         const small = document.createElement("small");
         small.textContent = time;
@@ -244,7 +254,7 @@ function renderSchedule() {
       button.style.height = (to - from) / 14.4 + "%";
       button.style.left = lane * 100 / lanes + "%";
       button.style.width = 100 / lanes + "%";
-      button.onclick = () => block ? openBlock(block, key) : openTaskDialog({ task });
+      button.onclick = () => external ? googleDetail(external) : block ? openBlock(block, key) : openTaskDialog({ task });
       column.append(button);
     }
     body.append(column);
@@ -322,9 +332,10 @@ blockStart.onchange = () => {
 };
 
 function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : selectedDay, minute = 540) {
-  if (saving || loading || currentList !== "family" || !board) return;
+  if (saving || loading || currentList === "day" || !board) return;
   editingBlock = block;
-  blockField("heading").textContent = block ? "Edit time block" : "New time block";
+  prepareEventForm(Boolean(block));
+  blockField("heading").textContent = block ? "Edit time block" : blockCalendar.value ? "New Google event" : "New time block";
   blockField("delete").hidden = !block;
   blockError.textContent = "";
   blockTask.replaceChildren(new Option("Standalone activity", ""));
@@ -393,7 +404,8 @@ blockForm.onsubmit = event => {
   else if (value.to <= value.from) blockError.textContent = "Choose an end time after the start time.";
   else if (repeat === "week" && (!value.weekdays.length || firstOccurrence(value) > value.end))
     blockError.textContent = "Choose a weekday within the date range.";
-  else changeBlock(value);
+  else if (editingBlock) changeBlock(value);
+  else submitEvent(value);
 };
 blockField("delete").onclick = () => {
   if (!saving && editingBlock && confirm(editingBlock.repeat ? "Delete the entire series?" : "Delete this time block?")) changeBlock(null);

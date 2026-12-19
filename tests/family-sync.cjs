@@ -27,6 +27,9 @@ async function client(t, id, server) {
     structuredClone, AbortSignal, confirm: () => true, matchMedia: () => ({ matches: true }),
     fetch: async (url, options) => {
       const args = JSON.parse(options.body);
+      if (url.endsWith("/google-calendar-callback")) {
+        return Response.json(server.google ? server.google(args,id) : {events:[],destination:null});
+      }
       if (url.endsWith("_personal")) {
         const personal = server.private[id] ??= { revision: 0, board: { tasks: [], categories: [] } };
         if (args.payload) {
@@ -54,7 +57,7 @@ async function client(t, id, server) {
     dialog.showModal ??= () => { dialog.open = true; };
     dialog.close ??= () => { dialog.open = false; };
   }
-  window.eval(read("quick-entry.js") + "\n" + read("app.js") + "\n" + read("drag.js") + "\n" + read("schedule.js") + "\n" + read("family.js"));
+  window.eval(read("quick-entry.js") + "\n" + read("app.js") + "\n" + read("drag.js") + "\n" + read("schedule.js") + "\n" + read("google.js") + "\n" + read("family.js"));
   const find = selector => window.document.querySelector(selector);
   await until(() => !find("#workspace").hidden);
   find("#family-list").click();
@@ -128,7 +131,7 @@ test("independent fields merge and conflicting titles preserve the pending draft
   assert.equal(server.data.board.tasks[0].title, "First");
 });
 
-test("stale deletion and backup restore cannot remove a new subtask", async t => {
+test("stale deletion cannot remove a new subtask", async t => {
   const server = shared();
   server.data.board.tasks.push({ id: 1, title: "Dinner", done: false });
   const a = await client(t, "a", server);
@@ -141,9 +144,6 @@ test("stale deletion and backup restore cannot remove a new subtask", async t =>
   b(".task-delete").click();
   await until(() => !b("#retry").hidden);
   assert.equal(server.data.board.tasks.length, 2);
-  const file = b("#backup-file");
-  Object.defineProperty(file, "files", { value: [{ text: async () => '{"version":2,"tasks":[],"categories":[]}' }] });
-  await file.onchange();
   assert.equal(server.writes, 1);
   assert.equal(server.data.board.tasks[1].title, "Get pasta");
 });
@@ -618,7 +618,9 @@ test("family calendar shares a weekly series, merges task additions and keeps Pe
   await until(() => a("#list-title").textContent === "Personal");
   assert.ok(a("#calendar-category").hidden);
   a("#view-toggle").click();
-  assert.ok(a("#calendar-modes").hidden);
+  assert.equal(a("#calendar-modes").hidden, false);
+  a("#schedule-mode").click();
+  assert.ok(a(".schedule-column"));
   assert.equal(a(".time-block"), null);
 });
 
@@ -665,4 +667,49 @@ test("calendar shows reminders and linked tasks, prevents stale edits, and delet
   assert.equal(server.data.board.blocks.length, 0);
   assert.equal(server.data.board.tasks.length, 3);
   assert.equal(a("#calendar-category").hidden, false);
+});
+
+test("Google events split at local midnight and all-day end dates are exclusive",async t=>{
+  const a=await client(t,"a",shared());
+  const win=a("#calendar").ownerDocument.defaultView;
+  const days=win.googleSegments([
+    {title:"Night",start:"2026-03-28T23:15:00",end:"2026-03-29T04:05:00"},
+    {title:"Holiday",start:"2026-03-29",end:"2026-03-31"}
+  ],"2026-03-28","2026-04-01");
+  assert.equal(days.get("2026-03-28")[0].from,1395);
+  assert.equal(days.get("2026-03-28")[0].to,1440);
+  assert.equal(days.get("2026-03-29").find(e=>e.title==="Night").to,245);
+  assert.equal(days.get("2026-03-30")[0].allDay,true);
+  assert.equal(days.has("2026-03-31"),false);
+});
+
+test("Personal and Family default to their own Google destinations without duplicating local blocks",async t=>{
+  const server=shared();
+  const created=[];
+  server.google=args=>{
+    if (args.action==="create") {
+      created.push(args);
+      return {created:true};
+    }
+    return {events:[],destination:{name:"Calendar",key:args.family?"shared":"mine"}};
+  };
+  const a=await client(t,"a",server);
+  for(const scope of ["shared","mine"]){
+    if (scope==="mine"){
+      a("#personal-list").click();
+      await until(()=>a("#list-title").textContent==="Personal");
+    }
+    a("#view-toggle").click();
+    a("#schedule-mode").click();
+    a("#new-task").click();
+    await until(()=>a("#block-calendar").value===scope);
+    a("#block-title").value="Appointment";
+    a("#block-form").requestSubmit();
+    await until(()=>!a("#block-dialog").open);
+    assert.equal(created.at(-1).key,scope);
+    assert.equal(created.at(-1).family,scope==="shared"?"shared":null);
+  }
+  assert.equal(created.length,2);
+  assert.equal(server.writes,0);
+  assert.equal(server.private.a.revision,0);
 });
