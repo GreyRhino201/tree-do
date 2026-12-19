@@ -1,4 +1,4 @@
-// Apply the saved colours before the first paint, including on offline launches.
+// Apply the saved appearance before the first paint, including on offline launches.
 (() => {
   const palettes = [
     // Name, light background and accent, dark background and accent.
@@ -15,6 +15,8 @@
   let choice;
   try { choice = localStorage.getItem(key); } catch {}
   const root = document.documentElement;
+  const wideKey = "tree-do-wide-view";
+  try { root.classList.toggle("wide-view", localStorage.getItem(wideKey) === "on"); } catch {}
   const options = [];
   for (const mode of ["Light", "Dark"]) {
     for (const [name, light, ink, dark, highlight] of palettes) {
@@ -34,6 +36,13 @@
   apply(selected);
 
   document.addEventListener("DOMContentLoaded", () => {
+    const wide = document.getElementById("wide-view");
+    wide.checked = root.classList.contains("wide-view");
+    wide.onchange = () => {
+      root.classList.toggle("wide-view", wide.checked);
+      try { localStorage.setItem(wideKey, wide.checked ? "on" : "off"); } catch {}
+    };
+
     const current = document.getElementById("theme-name");
     function refresh() {
       current.textContent = selected.id;

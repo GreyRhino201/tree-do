@@ -73,6 +73,7 @@ function filterTasks() {
   if (currentList === "day") return renderDay();
   const filtered = filtering();
   const query = normalize(search.value.trim());
+  const blockCount = renderBlockCategory(query);
   const words = query.split(/\s+/);
   let count = 0;
   let categories = 0;
@@ -110,6 +111,10 @@ function filterTasks() {
   completedToggle.setAttribute("aria-expanded", String(showCompleted));
   clearSearch.hidden = search.value === "";
   searchStatus.hidden = !board || (!query && (!filtered || categories > 0));
+  if (blockCount && query) {
+    searchStatus.textContent = count + " matching tasks · " + blockCount + " calendar entries";
+    return;
+  }
   searchStatus.textContent = !categories ? (filtered && !query ? "No matches. Try clearing filters." : "No matches. Try fewer words.") :
     `${count} matching task${count === 1 ? "" : "s"} in ${categories} categor${categories === 1 ? "y" : "ies"} · Includes completed`;
 }
@@ -136,7 +141,7 @@ search.oninput = () => {
   if (scrolled) search.closest(".task-search").scrollIntoView({ block: "start" });
 };
 document.addEventListener("keydown", event => {
-  if (taskDialog.open || !document.querySelector("#settings-page").hidden) return;
+  if (blockDialog.open || taskDialog.open || !document.querySelector("#settings-page").hidden) return;
   if (!filters.hidden) return;
   if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key === "/" && !event.target.matches("input, textarea, [contenteditable]")) {
@@ -415,6 +420,7 @@ function readBackup(text) {
     }
   }
   const result = { tasks: [...byId.values()], categories: [...categories.values()] };
+  if (data.blocks != null) result.blocks = readBlocks(data.blocks);
   if (data.myDay && validDate(data.myDay.date) && Array.isArray(data.myDay.picks)) {
     result.myDay = { date: data.myDay.date, picks: data.myDay.picks.filter(key => typeof key === "string") };
   }
@@ -428,7 +434,7 @@ for (const toggle of document.querySelectorAll(".settings-toggle")) {
 
 exportButton.onclick = async () => {
   try {
-    const state = { tasks: board.tasks, categories: board.categories };
+    const state = { tasks: board.tasks, categories: board.categories, blocks: board.blocks };
     const blob = new Blob([JSON.stringify({ version: 2, ...state }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -462,11 +468,16 @@ backupFile.onchange = async () => {
       if (currentList !== "family" || !members.some(member => member.id === item[key])) delete item[key];
     }
   }
+  if (backup.blocks?.length && currentList !== "family") {
+    notice.textContent = "Restore a calendar backup from the Family tab.";
+    return;
+  }
   const destination = currentList === "family" ? "the shared list for everyone in this family" : "your personal list";
-  if (!confirm(`Replace ${destination} with ${backup.tasks.length} tasks and ${backup.categories.length} categories?`)) return;
+  if (!confirm(`Replace ${destination} with ${backup.tasks.length} tasks and ${backup.categories.length} categories?${currentList === "family" ? " Calendar will contain " + (backup.blocks?.length || 0) + " time blocks." : ""}`)) return;
   if (await save((tasks, categories, changed, next) => {
     requireUnchanged(!changed);
     delete next.myDay;
+    if (currentList === "family") next.blocks = backup.blocks || [];
     tasks.splice(0, tasks.length, ...backup.tasks);
     categories.splice(0, categories.length, ...backup.categories);
   })) {
@@ -1006,7 +1017,7 @@ async function save(operation, focusId, selector = ".task-options", undo, scope 
   }
 }
 
-add.onclick = () => openTaskDialog();
+add.onclick = () => scheduleVisible() ? openBlock() : openTaskDialog();
 
 if ("serviceWorker" in navigator) {
   const updateNotice = document.querySelector("#update-notice");
@@ -1191,7 +1202,8 @@ const agenda = document.querySelector("#agenda");
 const days = document.querySelector("#days");
 let selectedDay = dayKey(new Date());
 
-function showCalendar(open) {
+function showCalendar(open, mode = false) {
+  setScheduleMode(open && mode && currentList === "family");
   closeOpenRow?.();
   calendar.hidden = !open;
   document.querySelector("#list-view").hidden = open;
@@ -1228,6 +1240,7 @@ document.querySelector("#next-month").onclick = () => moveMonth(1);
 document.querySelector("#today").onclick = () => selectDay(dayKey(new Date()));
 
 function renderCalendar() {
+  if (scheduleVisible()) return renderSchedule();
   const today = dayKey(new Date());
   const date = asDay(selectedDay);
   const month = selectedDay.slice(0, 7);
@@ -1247,6 +1260,7 @@ function renderCalendar() {
   while (dayKey(date).startsWith(month)) {
     const key = dayKey(date);
     const entries = scheduled.get(key) || [];
+    const blocks = blocksOn(key);
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = date.getDate();
@@ -1255,10 +1269,10 @@ function renderCalendar() {
     if (date.getDate() === 1) button.style.gridColumnStart = (date.getDay() + 6) % 7 + 1;
     const pending = entries.filter(task => !task.done).length;
     button.setAttribute("aria-label", fullDay.format(date) + ", " + pending + " open, " +
-      (entries.length - pending) + " completed");
-    if (entries.length) {
+      (entries.length - pending) + " completed, " + blocks.length + " time blocks");
+    if (entries.length || blocks.length) {
       const count = document.createElement("span");
-      count.textContent = pending || "✓";
+      count.textContent = pending + blocks.length || "✓";
       count.className = pending && key < today ? "late" : "";
       button.append(count);
     }
@@ -1274,7 +1288,13 @@ function renderCalendar() {
   const byTask = new Map(board.tasks.map(task => [task.id, task]));
   const categories = new Map(board.categories.map(category => [category.id, category.name]));
   agenda.replaceChildren();
-  document.querySelector("#day-empty").hidden = items.length > 0;
+  const blocks = blocksOn(selectedDay);
+  for (const block of blocks) {
+    const row = document.createElement("li");
+    row.append(blockRow(block, false));
+    agenda.append(row);
+  }
+  document.querySelector("#day-empty").hidden = items.length + blocks.length > 0;
   for (const task of items.sort(displayOrder)) {
     const parents = [];
     let root = task;

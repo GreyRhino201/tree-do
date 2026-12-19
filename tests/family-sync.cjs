@@ -50,10 +50,11 @@ async function client(t, id, server) {
       return Response.json(server.data);
     }
   });
-  const dialog = window.document.querySelector("#task-dialog");
-  dialog.showModal ??= () => { dialog.open = true; };
-  dialog.close ??= () => { dialog.open = false; };
-  window.eval(read("quick-entry.js") + "\n" + read("app.js") + "\n" + read("drag.js") + "\n" + read("family.js"));
+  for (const dialog of window.document.querySelectorAll("dialog")) {
+    dialog.showModal ??= () => { dialog.open = true; };
+    dialog.close ??= () => { dialog.open = false; };
+  }
+  window.eval(read("quick-entry.js") + "\n" + read("app.js") + "\n" + read("drag.js") + "\n" + read("schedule.js") + "\n" + read("family.js"));
   const find = selector => window.document.querySelector(selector);
   await until(() => !find("#workspace").hidden);
   find("#family-list").click();
@@ -576,4 +577,92 @@ test("drag rejects cycles, excessive nesting and a concurrent move, while preser
   await win.commitDrop(4, {parentId:2});
   assert.equal(server.writes,1);
   assert.equal(a("#retry").hidden,false);
+});
+
+test("family calendar shares a weekly series, merges task additions and keeps Personal separate", async t => {
+  const server = shared();
+  const a = await client(t, "a", server);
+  const b = await client(t, "b", server);
+  assert.equal(a("#calendar-category").hidden, false);
+  a("#add-block").click();
+  a("#block-title").value = "Swimming";
+  a("#block-start").value = "2026-03-23";
+  a("#block-start").onchange();
+  a("#block-repeat").value = "week";
+  a("#block-repeat").onchange();
+  a("#block-days button:nth-child(3)").click();
+  a("#block-every").value = 2;
+  a("#block-end").value = "2026-04-08";
+  a("#from-minute").value = 5;
+  a("#to-hour").value = 9;
+  a("#to-minute").value = 5;
+  a("#block-form").requestSubmit();
+  assert.ok(a("#block-error").textContent);
+  a("#to-minute").value = 10;
+  a("#block-form").requestSubmit();
+  await until(() => !a("#block-dialog").open);
+  add(b, "Pack towels");
+  await until(() => b("#block-list button"));
+  assert.equal(server.data.board.tasks.length, 1);
+  const [block] = server.data.board.blocks;
+  assert.equal(block.to - block.from, 5);
+  assert.deepEqual(block.weekdays, [0,2]);
+  const win = a("#calendar").ownerDocument.defaultView;
+  a("#open-schedule").click();
+  for (const [date, count] of [["2026-03-22",0], ["2026-03-23",1], ["2026-03-25",1],
+    ["2026-03-30",0], ["2026-04-06",1], ["2026-04-08",1], ["2026-04-20",0]]) {
+    win.selectDay(date);
+    assert.equal(Number(Boolean(a(".time-block"))), count, date);
+  }
+  a("#personal-list").click();
+  await until(() => a("#list-title").textContent === "Personal");
+  assert.ok(a("#calendar-category").hidden);
+  a("#view-toggle").click();
+  assert.ok(a("#calendar-modes").hidden);
+  assert.equal(a(".time-block"), null);
+});
+
+test("calendar shows reminders and linked tasks, prevents stale edits, and deletes the whole series", async t => {
+  const server = shared();
+  server.data.board.tasks = [
+    { id: 1, title: "Lunch", dueBy: "2028-02-29", remind: "12:05", done: false },
+    { id: 2, title: "Pay bill", dueBy: "2028-02-29", done: false },
+    { id: 3, title: "Trip", dueBy: "2028-03-01", remind: "18:00", early: true, done: false }
+  ];
+  const a = await client(t, "a", server);
+  a("#open-schedule").click();
+  const win = a("#calendar").ownerDocument.defaultView;
+  win.selectDay("2028-01-31");
+  a("#new-task").click();
+  a("#block-task").value = 1;
+  a("#block-task").onchange();
+  a("#block-repeat").value = "month";
+  a("#block-repeat").onchange();
+  a("#block-end").value = "2028-03-31";
+  a("#from-hour").value = 12;
+  a("#to-hour").value = 13;
+  a("#block-form").requestSubmit();
+  await until(() => a(".time-block"));
+  win.selectDay("2028-02-29");
+  assert.equal(a(".all-day").textContent, "Pay bill");
+  assert.match(a(".reminder-line").textContent, /12:05 Lunch/);
+  assert.ok(a('.reminder-line[title="18:00 Trip"]'));
+  assert.equal(a(".time-block").style.width, "50%");
+  a("#month-mode").click();
+  assert.match(a("#agenda .block-row").textContent, /Lunch/);
+  const b = await client(t, "b", server);
+  b("#block-list button").click();
+  a("#agenda .block-row").click();
+  a("#to-minute").value = 15;
+  a("#block-form").requestSubmit();
+  await until(() => !a("#block-dialog").open);
+  b("#block-delete").click();
+  await until(() => b("#block-error").textContent);
+  assert.equal(server.data.board.blocks[0].to, 795);
+  a("#agenda .block-row").click();
+  a("#block-delete").click();
+  await until(() => !a("#block-dialog").open);
+  assert.equal(server.data.board.blocks.length, 0);
+  assert.equal(server.data.board.tasks.length, 3);
+  assert.equal(a("#calendar-category").hidden, false);
 });

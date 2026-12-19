@@ -67,6 +67,7 @@ function clearList() {
   planning = false;
   resetFilters();
   closeTaskDialog();
+  resetSchedule();
   resetCalendar();
   categoryCreate.reset();
   categoryCreate.hidden = true;
@@ -87,7 +88,7 @@ function clearList() {
 }
 
 function hasDraft() {
-  return taskHold || taskDialog.open || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
+  return taskHold || blockDialog.open || taskDialog.open || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
 }
 
 function actionButton(label, callback) {
@@ -182,7 +183,7 @@ async function loadList(scope, params = {}, background = false, navigate = false
     byId("list-title").textContent = scope === "day" ? "My Day" : data.name || "Personal";
     byId("day-tools").hidden = scope !== "day";
     viewToggle.hidden = newCategory.hidden = scope === "day";
-    add.title = scope === "day" ? "New personal task" : "New task";
+    add.title = scope === "day" ? "New personal task" : scheduleVisible() ? "Add time block" : "New task";
     byId("workspace").hidden = settingsOpen;
     byId("backup-section").hidden = false;
     if ((navigate && settingsOpen) || params.action === "create" || params.action === "join") closeSettings();

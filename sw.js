@@ -1,5 +1,5 @@
-const cacheName = "tree-do-shell-v33";
-const shell = ["./", "./index.html", "./style.css", "./theme.js", "./quick-entry.js", "./app.js", "./drag.js", "./family.js", "./vendor/auth.js", "./manifest.webmanifest",
+const cacheName = "tree-do-shell-v34";
+const shell = ["./", "./index.html", "./style.css", "./theme.js", "./quick-entry.js", "./app.js", "./drag.js", "./schedule.js", "./family.js", "./vendor/auth.js", "./manifest.webmanifest",
   "./icon-180.png", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event => {

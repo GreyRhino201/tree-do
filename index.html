@@ -13,6 +13,7 @@
   <script src="./quick-entry.js" defer></script>
   <script src="./app.js" defer></script>
   <script src="./drag.js" defer></script>
+  <script src="./schedule.js" defer></script>
   <script src="./family.js" defer></script>
 </head>
 <body>
@@ -117,19 +118,38 @@
         <button id="reload-app" type="button">Reload</button>
       </p>
       <section id="calendar" aria-label="Task calendar" hidden>
-        <div class="month-nav">
-          <button type="button" id="previous-month" aria-label="Previous month">‹</button>
-          <h2 id="month-label" aria-live="polite"></h2>
-          <button type="button" id="next-month" aria-label="Next month">›</button>
-          <button type="button" id="today">Today</button>
+        <div id="calendar-modes" hidden>
+          <button type="button" id="month-mode" aria-pressed="true">Month</button>
+          <button type="button" id="schedule-mode" aria-pressed="false">Week</button>
         </div>
-        <div class="weekdays" aria-hidden="true">
-          <span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>
+        <section id="schedule" aria-label="Family schedule" hidden>
+          <div class="month-nav">
+            <button type="button" id="schedule-prev" aria-label="Previous period">‹</button>
+            <h2 id="schedule-label" aria-live="polite"></h2>
+            <button type="button" id="schedule-next" aria-label="Next period">›</button>
+            <button type="button" id="schedule-today">Today</button>
+          </div>
+          <div id="schedule-scroll" tabindex="0" aria-label="Scheduled hours">
+            <div id="schedule-head"></div>
+            <div id="schedule-body"></div>
+          </div>
+          <p class="schedule-help">Tap a time to add a block. Lines show task reminders.</p>
+        </section>
+        <div id="month-view">
+          <div class="month-nav">
+            <button type="button" id="previous-month" aria-label="Previous month">‹</button>
+            <h2 id="month-label" aria-live="polite"></h2>
+            <button type="button" id="next-month" aria-label="Next month">›</button>
+            <button type="button" id="today">Today</button>
+          </div>
+          <div class="weekdays" aria-hidden="true">
+            <span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>
+          </div>
+          <div id="days"></div>
+          <h2 id="day-label" aria-live="polite"></h2>
+          <ul id="agenda" aria-labelledby="day-label"></ul>
+          <p id="day-empty">Nothing due on this day.</p>
         </div>
-        <div id="days"></div>
-        <h2 id="day-label" aria-live="polite"></h2>
-        <ul id="agenda" aria-labelledby="day-label"></ul>
-        <p id="day-empty">Nothing due on this day.</p>
       </section>
       <div id="list-view">
         <div class="row task-search" role="search">
@@ -145,6 +165,15 @@
           <button class="quiet-button" type="button" id="plan-day" aria-pressed="false">Choose tasks</button>
         </div>
         <div id="tasks" aria-label="Tasks"></div>
+        <section id="calendar-category" hidden>
+          <div class="category-heading">
+            <h2><button type="button" class="category-fold" id="blocks-fold" aria-controls="block-list" aria-expanded="true">Calendar</button></h2>
+            <span class="category-rule"></span>
+            <button type="button" class="quiet-button" id="open-schedule">Schedule</button>
+            <button type="button" class="category-icon" id="add-block" aria-label="Add time block">+</button>
+          </div>
+          <div id="block-list"></div>
+        </section>
         <button id="new-category" class="quiet-button" type="button" aria-expanded="false" aria-controls="category-create" disabled>+ New category</button>
         <form id="category-create" class="row category-form" hidden>
           <input type="text" aria-label="Category name" placeholder="Category name" maxlength="80" required>
@@ -165,7 +194,11 @@
         <h3 id="dark-heading">Dark</h3>
         <div class="palette" id="palette-dark" role="group" aria-labelledby="dark-heading"></div>
       </section>
-      <label class="smart-setting"><span>Smart quick entry<small>Recognise English and Dutch task details</small></span><input id="smart-entry" type="checkbox" checked></label>
+      <label class="preference wide-setting">
+        <span>Wide view<small>Use the full window width on this device</small></span>
+        <input id="wide-view" type="checkbox">
+      </label>
+      <label class="preference"><span>Smart quick entry<small>Recognise English and Dutch task details</small></span><input id="smart-entry" type="checkbox" checked></label>
       <div class="settings-group">
         <button class="settings-toggle" id="family-panel-toggle" type="button" aria-expanded="false" aria-controls="family-panel">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 4a3.75 3.75 0 0 1 0 7.25M18 14a5 5 0 0 1 4 5v1M13 7.5a4 4 0 1 1-8 0 4 4 0 0 1 8 0"/></svg>Family
@@ -241,7 +274,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.21</span>
+        <span class="app-version">v1.22</span>
       </footer>
     </section>
   </main>
@@ -256,6 +289,33 @@
       </button>
       <button id="task-close" type="button" class="quiet-button" aria-label="Close">×</button>
     </header>
+  </dialog>
+  <dialog id="block-dialog" aria-labelledby="block-heading">
+    <header>
+      <h2 id="block-heading" tabindex="-1" autofocus>New time block</h2>
+      <button id="block-close" class="quiet-button" type="button" aria-label="Close">×</button>
+    </header>
+    <form id="block-form">
+      <label>Family task<select id="block-task"></select></label>
+      <input id="block-title" maxlength="200" required type="text" placeholder="Activity name" aria-label="Activity name">
+      <label>Start date<input type="date" id="block-start" min="0001-01-01" max="9999-12-31" required></label>
+      <div class="clock-row">From <div><select id="from-hour" aria-label="Start hour"></select> : <select id="from-minute" aria-label="Start minute"></select></div></div>
+      <div class="clock-row">To <div><select id="to-hour" aria-label="End hour"></select> : <select id="to-minute" aria-label="End minute"></select></div></div>
+      <label>Repeat<select id="block-repeat">
+        <option value="">Never</option><option value="day">Daily</option><option value="week">Weekly</option>
+        <option value="month">Monthly</option><option value="year">Yearly</option>
+      </select></label>
+      <label id="block-interval">Every <span><input id="block-every" type="number" min="1" max="365" value="1" required> <span id="block-unit"></span></span></label>
+      <div id="block-days" role="group" aria-label="Repeat on"></div>
+      <label id="block-until">End date<input type="date" id="block-end" max="9999-12-31"></label>
+      <small id="series-note">Changes apply to the whole series, including its end date.</small>
+      <div id="block-error" role="alert"></div>
+      <footer>
+        <button id="block-delete" type="button" class="quiet-button">Delete</button>
+        <button id="block-cancel" type="button" class="quiet-button">Cancel</button>
+        <button id="block-save">Save</button>
+      </footer>
+    </form>
   </dialog>
 </body>
 </html>
