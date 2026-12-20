@@ -91,21 +91,132 @@ function blockRow(block, showRange) {
   return button;
 }
 
-function renderBlockCategory(query) {
-  calendarGroup.hidden = currentList !== "family" || !board;
-  if (calendarGroup.hidden) return 0;
-  const words = query.split(/\s+/);
-  const blocks = (board.blocks || []).filter(block => {
-    const title = normalize("Calendar " + blockName(block));
-    return words.every(word => title.includes(word));
-  });
-  if (query && blocks.length) setPanel(blockList, blockFold, true);
-  blocks.sort((a,b) => a.start.localeCompare(b.start) || a.from - b.from);
-  blockList.replaceChildren(...blocks.map(block => blockRow(block, true)));
-  return blocks.length;
+// The list uses a separate request from the full calendar. Never fetch
+// events to decide whether to show the Personal category.
+let personalTarget;
+let upcoming;
+
+function closeBlockList(animate = false) {
+  upcoming?.controller.abort();
+  upcoming = undefined;
+  setPanel(blockList, blockFold, false, animate);
+  blockList.replaceChildren();
 }
 
-blockFold.onclick = () => setPanel(blockList, blockFold, blockFold.getAttribute("aria-expanded") !== "true", true);
+function resetBlockCategory() {
+  closeBlockList();
+  personalTarget = undefined;
+  calendarGroup.hidden = true;
+}
+
+function checkPersonalTarget() {
+  if (personalTarget) return;
+  const check = personalTarget = {};
+  googleRequest("target").then(result => {
+    if (personalTarget !== check) return;
+    check.connected = Boolean(result.destination);
+    calendarGroup.hidden = !check.connected;
+  }).catch(() => {
+    if (personalTarget === check) personalTarget = undefined;
+  });
+}
+
+function upcomingEvent(item) {
+  const allDay = validDate(item.start);
+  const start = allDay ? asDay(item.start) : new Date(item.start);
+  const end = allDay ? asDay(shiftDate(item.end,-1)) : new Date(item.end);
+  const date = dayKey(start);
+  const last = dayKey(end);
+  if (allDay ? item.end <= dayKey(new Date()) : end <= new Date()) return null;
+  const minutes = d => d.getHours()*60 + d.getMinutes();
+  const from = minutes(start), to = minutes(end);
+  const dates = shortDay.format(start) + (date === last ? "" : " – " + shortDay.format(end));
+  const when = allDay ? dates + " · All day" : date === last ?
+    dates + " · " + clockTime(from) + "–" + clockTime(to) :
+    shortDay.format(start) + " " + clockTime(from) + " – " + shortDay.format(end) + " " + clockTime(to);
+  return { ...item, date, allDay, from, to, when, order:date + (allDay ? "" : clockTime(from)) };
+}
+
+async function loadUpcoming(state) {
+  const first = dayKey(new Date());
+  const midnight = day => new Date(day + "T00:00:00").toISOString();
+  try {
+    const data = await googleRequest("events", {
+      family:currentList === "family" ? familyId : null,
+      start:midnight(first), end:midnight(shiftDate(first,30))
+    }, state.controller.signal);
+    if (upcoming !== state) return;
+    if (currentList === "personal" && !data.destination) {
+      resetBlockCategory();
+      personalTarget = {connected:false};
+      return;
+    }
+    state.events = (data.events || []).map(upcomingEvent).filter(Boolean)
+      .sort((a,b) => a.order.localeCompare(b.order));
+    state.message = data.partial ? "Google Calendar unavailable. Check Settings." :
+      data.destination ? (state.events.length ? "Google Calendar · Next 30 days" : "No Google events in the next 30 days.") : "";
+  } catch {
+    if (upcoming !== state) return;
+    state.message = "Couldn’t load Google events. Reopen Calendar to retry.";
+  }
+  filterTasks();
+}
+
+function renderBlockCategory(query) {
+  if (!board || !calendar.hidden || currentList === "day") return 0;
+  if (currentList === "personal") checkPersonalTarget();
+  calendarGroup.hidden = currentList !== "family" && !personalTarget?.connected;
+  if (calendarGroup.hidden || !upcoming) return 0;
+  const words = query.split(/\s+/);
+  const matches = text => {
+    const title = normalize("Calendar " + text);
+    return words.every(word => title.includes(word));
+  };
+  const blocks = (board.blocks || []).filter(block => matches(blockName(block)));
+  blocks.sort((a,b) => a.start.localeCompare(b.start) || a.from - b.from);
+  const events = upcoming.events.filter(event => matches(event.title + " " + event.when));
+  const limit = query || upcoming.more ? events.length : 5;
+  blockList.replaceChildren();
+  if (upcoming.message && (!query || events.length)) {
+    const note = document.createElement("p");
+    note.className = "calendar-note";
+    note.textContent = upcoming.message;
+    blockList.append(note);
+  }
+  for (const event of events.slice(0,limit)) {
+    const row = googleRow(event);
+    row.className = "block-row google-event";
+    const meta = document.createElement("small");
+    meta.textContent = event.when;
+    row.append(meta);
+    blockList.append(row);
+  }
+  if (!query && events.length > 5) {
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "quiet-button";
+    more.textContent = upcoming.more ? "Show fewer" : "Show " + (events.length - 5) + " more";
+    more.onclick = () => {
+      upcoming.more = !upcoming.more;
+      renderBlockCategory("");
+    };
+    blockList.append(more);
+  }
+  blockList.append(...blocks.map(block => blockRow(block,true)));
+  return blocks.length + events.length;
+}
+
+blockFold.onclick = () => {
+  if (upcoming) {
+    closeBlockList(true);
+    if (search.value) filterTasks();
+    return;
+  }
+  upcoming = {controller:new AbortController(), events:[], message:"Loading calendar…"};
+  filterTasks();
+  setPanel(blockList,blockFold,true,true);
+  loadUpcoming(upcoming);
+};
 document.querySelector("#add-block").onclick = () => openBlock();
 document.querySelector("#open-schedule").onclick = () => showCalendar(true, true);
 
@@ -119,9 +230,7 @@ function resetSchedule() {
   blockTask.replaceChildren();
   editingBlock = undefined;
   eventForm = undefined;
-  calendarGroup.hidden = true;
-  blockList.replaceChildren();
-  setPanel(blockList, blockFold, true);
+  resetBlockCategory();
   document.querySelector("#schedule-head").replaceChildren();
   document.querySelector("#schedule-body").replaceChildren();
 }
@@ -374,7 +483,6 @@ async function changeBlock(value) {
     return;
   }
   blockDialog.close();
-  if (value && calendar.hidden) setPanel(blockList, blockFold, true);
   if (value && !calendar.hidden) {
     if (scheduleVisible()) scrollToMinute = Math.max(0, value.from - 45);
     selectDay(occursOn(value, selectedDay) ? selectedDay : firstOccurrence(value));

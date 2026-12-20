@@ -24,11 +24,11 @@ async function client(t, id, server) {
     onAuthStateChange(callback) { callback("INITIAL_SESSION", session); }
   }};
   Object.assign(window, {
-    structuredClone, AbortSignal, confirm: () => true, matchMedia: () => ({ matches: true }),
+    structuredClone, AbortSignal, AbortController, confirm: () => true, matchMedia: () => ({ matches: true }),
     fetch: async (url, options) => {
       const args = JSON.parse(options.body);
       if (url.endsWith("/google-calendar-callback")) {
-        return Response.json(server.google ? server.google(args,id) : {events:[],destination:null});
+        return Response.json(server.google ? await server.google(args,id,options.signal) : {events:[],destination:null});
       }
       if (url.endsWith("_personal")) {
         const personal = server.private[id] ??= { revision: 0, board: { tasks: [], categories: [] } };
@@ -602,7 +602,8 @@ test("family calendar shares a weekly series, merges task additions and keeps Pe
   a("#block-form").requestSubmit();
   await until(() => !a("#block-dialog").open);
   add(b, "Pack towels");
-  await until(() => b("#block-list button"));
+  b("#blocks-fold").click();
+  await until(() => b("#block-list .block-row"));
   assert.equal(server.data.board.tasks.length, 1);
   const [block] = server.data.board.blocks;
   assert.equal(block.to - block.from, 5);
@@ -653,7 +654,8 @@ test("calendar shows reminders and linked tasks, prevents stale edits, and delet
   a("#month-mode").click();
   assert.match(a("#agenda .block-row").textContent, /Lunch/);
   const b = await client(t, "b", server);
-  b("#block-list button").click();
+  b("#blocks-fold").click();
+  b("#block-list .block-row").click();
   a("#agenda .block-row").click();
   a("#to-minute").value = 15;
   a("#block-form").requestSubmit();
@@ -712,4 +714,72 @@ test("Personal and Family default to their own Google destinations without dupli
   assert.equal(created.length,2);
   assert.equal(server.writes,0);
   assert.equal(server.private.a.revision,0);
+});
+
+test("Calendar only loads Google events on expansion, searches loaded items and drops them on collapse", async t => {
+  const server = shared();
+  const requests = [];
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate()+1);
+  const date = tomorrow.toISOString().slice(0,10);
+  server.google = args => {
+    requests.push(args);
+    const title = args.family ? "Family" : "Personal";
+    const events = Array.from({length:7},(_,i)=>({
+      start:date+"T10:00:00",end:date+"T11:00:00",title:title+" outing "+i
+    }));
+    return {destination:{name:title,key:title},events:args.action==="events"?events:[]};
+  };
+  const a = await client(t,"a",server);
+  const eventCalls = () => requests.filter(r=>r.action==="events");
+  for (const scope of ["Family","Personal"]) {
+    if (scope==="Personal") {
+      a("#personal-list").click();
+      await until(()=>a("#list-title").textContent==="Personal" && !a("#calendar-category").hidden);
+    }
+    const before = scope==="Family"?0:1;
+    assert.equal(a("#blocks-fold").getAttribute("aria-expanded"),"false");
+    assert.equal(a("#block-list").hidden,true);
+    const search = a("#search");
+    search.closest(".task-search").scrollIntoView = () => {}; // jsdom has no layout.
+    const type = value => {
+      search.value=value;
+      search.dispatchEvent(new search.ownerDocument.defaultView.Event("input"));
+    };
+    type("outing");
+    type("");
+    assert.equal(eventCalls().length,before);
+    a("#blocks-fold").click();
+    await until(()=>a("#block-list .google-event"));
+    assert.equal(eventCalls()[before].family,scope==="Family"?"shared":null);
+    assert.ok(a("#block-list").textContent.includes(scope+" outing 0"));
+    assert.ok(!a("#block-list").textContent.includes("outing 6"));
+    a("#block-list .quiet-button").click();
+    assert.ok(a("#block-list").textContent.includes("outing 6"));
+    type("outing 6");
+    assert.equal(a("#block-list .google-event").firstChild.textContent,scope+" outing 6");
+    a("#blocks-fold").click();
+    type("");
+    assert.equal(a("#block-list").childElementCount,0);
+    assert.equal(eventCalls().length,before+1);
+  }
+});
+
+test("Closing Calendar aborts an in-flight load and ignores a late response",async t=>{
+  const server=shared();
+  let signal,finish;
+  server.google=(args,id,requestSignal)=>{
+    if(args.action!=="events") return {destination:null};
+    signal=requestSignal;
+    return new Promise(resolve=>{finish=resolve;});
+  };
+  const a=await client(t,"a",server);
+  a("#blocks-fold").click();
+  await until(()=>signal);
+  a("#blocks-fold").click();
+  assert.ok(signal.aborted);
+  finish({events:[{title:"Late",start:"2099-01-01",end:"2099-01-02"}]});
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(a("#block-list").childElementCount,0);
+  assert.equal(a("#blocks-fold").getAttribute("aria-expanded"),"false");
 });

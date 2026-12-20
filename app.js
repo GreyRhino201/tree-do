@@ -1147,8 +1147,14 @@ function showCalendar(open, mode = false) {
   viewToggle.title = open ? "Show list" : "Show calendar";
   viewToggle.setAttribute("aria-label", viewToggle.title);
   viewToggle.setAttribute("aria-expanded", String(open));
-  if (open) renderCalendar();
-  else { resetGoogle(); agenda.replaceChildren(); }
+  if (open) {
+    closeBlockList();
+    renderCalendar();
+  } else {
+    resetGoogle();
+    agenda.replaceChildren();
+    if (board) filterTasks();
+  }
 }
 
 function resetCalendar() {

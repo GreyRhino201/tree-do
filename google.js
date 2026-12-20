@@ -10,12 +10,14 @@ if (googleReturn.has("google_state")) history.replaceState(null, "", location.pa
 let googlePeriod, googleTimer;
 let googleDays = new Map();
 
-async function googleRequest(action, options = {}) {
+async function googleRequest(action, options = {}, signal) {
   const { data: { session } } = await auth.getSession();
   if (!session || session.user.id !== userId) throw Error("Sign in again.");
+  const timeout = AbortSignal.timeout(25000);
+  signal?.throwIfAborted();
   const response = await fetch(project + "/functions/v1/google-calendar-callback", {
     method:"POST", headers:{ apikey:publicKey, Authorization:"Bearer " + session.access_token, "Content-Type":"application/json" },
-    body:JSON.stringify({action,...options}), signal:AbortSignal.timeout(25000)
+    body:JSON.stringify({action,...options}), signal:signal && AbortSignal.any ? AbortSignal.any([signal,timeout]) : signal || timeout
   });
   const result = await response.json();
   if (userId !== session.user.id) throw Error("Account changed.");
@@ -205,7 +207,7 @@ function googleDetail(event) {
   const dialog = document.getElementById("google-detail");
   dialog.querySelector("h2").textContent = event.title;
   dialog.querySelector("p").textContent = "Google Calendar · " +
-    (event.allDay ? "All day" : clockTime(event.from) + "–" + clockTime(event.to));
+    (event.when || (event.allDay ? "All day" : clockTime(event.from) + "–" + clockTime(event.to)));
   dialog.showModal();
 }
 function googleRow(event) {

@@ -170,12 +170,12 @@
         <div id="tasks" aria-label="Tasks"></div>
         <section id="calendar-category" hidden>
           <div class="category-heading">
-            <h2><button type="button" class="category-fold" id="blocks-fold" aria-controls="block-list" aria-expanded="true">Calendar</button></h2>
+            <h2><button type="button" class="category-fold" id="blocks-fold" aria-controls="block-list" aria-expanded="false">Calendar</button></h2>
             <span class="category-rule"></span>
             <button type="button" class="quiet-button" id="open-schedule">Schedule</button>
             <button type="button" class="category-icon" id="add-block" aria-label="Add time block">+</button>
           </div>
-          <div id="block-list"></div>
+          <div id="block-list" hidden></div>
         </section>
         <button id="new-category" class="quiet-button" type="button" aria-expanded="false" aria-controls="category-create" disabled>+ New category</button>
         <form id="category-create" class="row category-form" hidden>
@@ -268,7 +268,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.23</span>
+        <span class="app-version">v1.24</span>
       </footer>
     </section>
   </main>

@@ -712,6 +712,10 @@ main { position: relative; }
   overflow: auto; max-height: max(45dvh, 100dvh - 19rem); background: var(--surface);
   border-radius: .75rem; scroll-padding-top: 6rem;
 }
+@media (min-width: 640px) {
+  #schedule-scroll:focus-visible { outline: none; }
+  #schedule-scroll:focus-visible #schedule-head { background: var(--wash); }
+}
 #schedule-head, #schedule-body { display: grid; grid-template-columns: 2.8rem repeat(var(--columns), minmax(0,1fr)); }
 #schedule-head {
   position: sticky; top: 0; z-index: 1; background: var(--surface);
@@ -778,3 +782,5 @@ main { position: relative; }
 #google-detail { padding: 1rem; overflow-wrap: anywhere; }
 #google-detail form { text-align: right; }
 .google-block { background: var(--wash); border-left-style: dashed; }
+#block-list .calendar-note { font-size: .79rem; color: var(--secondary); margin: .25rem .25rem .45rem; }
+#block-list .google-event { border-left-style: dashed; }

@@ -435,6 +435,7 @@ function displaySetup(data) {
 async function openSettings(existing) {
   const request = ++settingsRequest;
   closeFilters();
+  resetBlockCategory();
   settingsOpen = true;
   updateTabs();
   byId("workspace").hidden = true;
@@ -463,6 +464,7 @@ function closeSettings() {
   settingsRequest++;
   settingsOpen = false;
   if (!calendar.hidden && !googlePeriod) reloadGoogle();
+  if (calendar.hidden && board && currentList !== "day") filterTasks();
   byId("settings-page").hidden = true;
   updateTabs();
   byId("workspace").hidden = !board;
