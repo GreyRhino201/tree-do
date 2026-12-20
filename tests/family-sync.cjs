@@ -985,3 +985,50 @@ test("List search opens on demand, clears on close and keeps Done accessible",as
     assert.equal(a("#search-toggle").hidden,false);
   }
 });
+
+test("rapid Family checks save in order before the latest navigation runs", async t => {
+  const server = shared();
+  server.data.board.tasks = [1,2].map(id => ({id, title:"Task " + id, done:false}));
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  server.barrier = () => gate;
+  const a = await client(t, "a", server);
+  a('[data-id="1"] .task-check').click();
+  a('[data-id="2"] .task-check').click();
+  a('[data-id="2"] .task-check').click();
+  assert.equal(a('[data-id="2"] .task-check').getAttribute("aria-busy"), "true");
+  a("#personal-list").click();
+  a("#day-list").click();
+  release();
+  await until(() => a("#list-title").textContent === "My Day");
+  assert.equal(server.writes, 2);
+  assert.ok(server.data.board.tasks.every(item => item.done));
+  a("#personal-list").click();
+  a("#family-list").click();
+  await until(() => a("#list-title").textContent === "Shared");
+  assert.ok(a("#filters #completed-toggle"));
+  a("#completed-toggle").click();
+  assert.equal(a('[data-id="1"]').hidden, false);
+});
+
+test("unchanged calendar refresh retains events and focus, an empty reply removes events",async t=>{
+  const server = shared();
+  const a = await client(t,"a",server);
+  const win = a("#schedule").ownerDocument.defaultView;
+  const today = win.dayKey(new Date());
+  let result = {events:[{start:today+"T09:00:00",end:today+"T10:00:00",title:"Meeting"}]};
+  let calls = 0;
+  server.google = () => { calls++; return result; };
+  a("#open-schedule").click();
+  await until(() => a(".google-block"));
+  const event = a(".google-block");
+  event.focus();
+  win.reloadGoogle();
+  assert.equal(a(".google-block"),event);
+  await until(() => calls >= 2);
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(win.document.activeElement,event);
+  result = {events:[]};
+  win.reloadGoogle();
+  await until(() => !a(".google-block"));
+});

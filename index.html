@@ -74,6 +74,16 @@
     <div id="workspace" hidden>
       <header>
         <h1 id="list-title">Personal</h1>
+        <div id="undo-bar" hidden>
+          <span id="undo-message" role="status"></span>
+          <button id="undo" type="button">Undo</button>
+        </div>
+        <button id="search-toggle" type="button" aria-label="Search tasks" title="Search tasks" aria-expanded="false" aria-controls="search-field" aria-keyshortcuts="/">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.8"/>
+            <path d="m16 16 5 5"/>
+          </svg>
+        </button>
         <button id="new-task" type="button" aria-label="New task" title="New task" aria-haspopup="dialog" disabled>
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <path d="M12 4v16M4 12h16"/>
@@ -86,12 +96,6 @@
               <path d="M7.5 3v4M16.5 3v4M3 10h18M8 14h.1M12 14h.1M16 14h.1M8 17.5h.1M12 17.5h.1"/>
             </g>
             <path class="list-symbol" d="M4 6h.25M4 12h.25M4 18h.25M9 6h11M9 12h11M9 18h11"/>
-          </svg>
-        </button>
-        <button id="search-toggle" type="button" aria-label="Search tasks" title="Search tasks" aria-expanded="false" aria-controls="search-field" aria-keyshortcuts="/">
-          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <circle cx="10.5" cy="10.5" r="6.8"/>
-            <path d="m16 16 5 5"/>
           </svg>
         </button>
         <button id="filter-toggle" type="button" aria-label="Sort and filter" title="Sort and filter" aria-expanded="false" aria-controls="filters">
@@ -117,6 +121,7 @@
             <option value="">Both lists</option><option value="personal">Personal</option><option value="family">Family</option>
           </select></label>
           <label id="mine-row" hidden>Assigned to me<input type="checkbox" id="mine"></label>
+          <button id="completed-toggle" class="quiet-button" type="button" aria-pressed="false" aria-controls="tasks" hidden></button>
           <button type="submit">Done</button>
         </form>
       </header>
@@ -152,11 +157,10 @@
           </div>
           <div id="schedule-grid">
             <div id="schedule-head"></div>
-            <div id="schedule-scroll" tabindex="0" aria-label="Scheduled hours">
+            <div id="schedule-scroll" tabindex="0" aria-label="Scheduled hours. Tap a time to add a block. Lines show task reminders.">
               <div id="schedule-body"></div>
             </div>
           </div>
-          <p class="schedule-help">Tap a time to add a block. Lines show task reminders.</p>
         </section>
         <div id="month-view">
           <div class="month-nav">
@@ -184,9 +188,9 @@
         <div class="row task-search" role="search">
           <div class="search-field" id="search-field" hidden>
             <input id="search" type="search" aria-label="Search tasks and categories" placeholder="Search tasks and categories" enterkeyhint="search">
+            <output id="result-count" aria-label="Matches"></output>
             <button id="clear-search" type="button" aria-label="Close search">×</button>
           </div>
-          <button id="completed-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="tasks" hidden></button>
         </div>
         <p id="search-status" role="status" hidden>No matching tasks.</p>
         <div id="day-tools" hidden>
@@ -208,10 +212,6 @@
           <input type="text" aria-label="Category name" placeholder="Category name" maxlength="80" required>
           <button>Create</button>
         </form>
-      </div>
-      <div id="undo-bar" hidden>
-        <span id="undo-message" role="status"></span>
-        <button id="undo" type="button">Undo</button>
       </div>
     </div>
     <section id="settings-page" hidden>
@@ -294,7 +294,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.27</span>
+        <span class="app-version">v1.28</span>
       </footer>
     </section>
   </main>
@@ -327,6 +327,13 @@
         <button id="google-event-save">Save</button>
       </footer>
     </form>
+  </dialog>
+  <dialog id="overlap-dialog" aria-labelledby="overlap-heading">
+    <header>
+      <h2 id="overlap-heading" tabindex="-1" autofocus>Overlapping items</h2>
+      <form method="dialog"><button class="quiet-button" aria-label="Close">×</button></form>
+    </header>
+    <section></section>
   </dialog>
   <dialog id="block-dialog" aria-labelledby="block-heading">
     <header>

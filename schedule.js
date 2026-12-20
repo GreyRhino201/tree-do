@@ -7,7 +7,7 @@ const blockForm = document.querySelector("#block-form");
 const blockList = document.querySelector("#block-list");
 const blockFold = document.querySelector("#blocks-fold");
 const scheduleScroll = document.querySelector("#schedule-scroll");
-const dayLayout = window.matchMedia?.("(max-width: 639px)") || { matches: false };
+const dayLayout = window.matchMedia?.("(max-width: 639px), (max-height: 480px) and (max-width: 960px)") || { matches: false };
 const scheduleMode = document.querySelector("#schedule-mode");
 const monthMode = document.querySelector("#month-mode");
 const padTime = n => String(n).padStart(2, "0");
@@ -269,6 +269,13 @@ async function loadUpcoming(state) {
     state.message = "Couldn’t load Google events. Reopen Calendar to retry.";
   }
   filterTasks();
+  // Reveal the first result only when the user is still at the expanded header.
+  const rect = blockFold.getBoundingClientRect();
+  const firstItem = blockList.querySelector(".block-row");
+  if (firstItem && rect.top > 0 && rect.bottom < innerHeight && firstItem.getBoundingClientRect().bottom > innerHeight &&
+      !search.value && !settingsOpen && !document.querySelector("dialog[open]")) {
+    firstItem.scrollIntoView?.({block:"nearest", behavior:matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"});
+  }
 }
 
 function renderBlockCategory(query) {
@@ -358,7 +365,7 @@ function setScheduleMode(active) {
 }
 
 monthMode.onclick = () => showCalendar(true);
-scheduleMode.onclick = () => showCalendar(true, true);
+scheduleMode.onclick = () => { if (!scheduleVisible()) showCalendar(true, true); };
 dayLayout.addEventListener?.("change", () => {
   scheduleMode.textContent = dayLayout.matches ? "Day" : "Week";
   if (scheduleVisible()) renderSchedule();
@@ -376,7 +383,10 @@ function assignLanes(entries) {
   entries.sort((a,b) => a.from - b.from || b.to - a.to);
   let group = [], ends = [];
   function finish() {
-    for (const entry of group) entry.lanes = ends.length;
+    for (const entry of group) {
+      entry.lanes = ends.length;
+      entry.group = group;
+    }
     group = [];
     ends = [];
   }
@@ -391,6 +401,35 @@ function assignLanes(entries) {
   finish();
 }
 
+function openEntry(entry, key) {
+  if (entry.external) googleDetail(entry.external);
+  else if (entry.block) openBlock(entry.block, key);
+  else openTaskDialog({ task: entry.task });
+}
+
+// Narrow, overlapping appointments share a chooser so a tap on either
+// still lets you reach its neighbour without changing the calendar scale.
+function chooseEntry(entries, key) {
+  const dialog = document.querySelector("#overlap-dialog");
+  const choices = dialog.querySelector("section");
+  choices.replaceChildren();
+  for (const entry of entries) {
+    const row = document.createElement("button");
+    row.className = "block-row";
+    row.style.borderColor = eventColour(entry.external || entry.block || entry.task);
+    row.textContent = entry.block ? blockName(entry.block) : (entry.external || entry.task).title;
+    const time = document.createElement("small");
+    time.textContent = entry.external?.timeLabel || clockTime(entry.from) + (entry.task ? "" : "–" + clockTime(entry.to));
+    row.append(time);
+    row.onclick = () => {
+      dialog.close();
+      openEntry(entry, key);
+    };
+    choices.append(row);
+  }
+  dialog.showModal();
+}
+
 function renderSchedule() {
   const head = document.querySelector("#schedule-head");
   const body = document.querySelector("#schedule-body");
@@ -401,6 +440,7 @@ function renderSchedule() {
   document.querySelector("#schedule-label").textContent = count === 1 ?
     fullDay.format(asDay(first)) : shortDay.format(asDay(first)) + " – " + shortDay.format(asDay(last)) + " " + last.slice(0,4);
   const oldScroll = scheduleScroll.scrollTop;
+  schedule.classList.toggle("single", count === 1);
   schedule.style.setProperty("--columns", count);
   head.replaceChildren(document.createElement("div"));
   const scale = document.createElement("div");
@@ -476,7 +516,10 @@ function renderSchedule() {
       button.style.height = (to - from) / 14.4 + "%";
       button.style.left = lane * 100 / lanes + "%";
       button.style.width = 100 / lanes + "%";
-      button.onclick = () => external ? googleDetail(external) : block ? openBlock(block, key) : openTaskDialog({ task });
+      button.onclick = () => {
+        if (lanes > 1 && button.offsetWidth && button.offsetWidth < 68) chooseEntry(entry.group, key);
+        else openEntry(entry, key);
+      };
       column.append(button);
     }
     body.append(column);
@@ -544,7 +587,11 @@ function updateBlockFields() {
   blockField("unit").textContent = repeat + (blockEvery.value === "1" ? "" : "s");
   document.querySelector("#series-note").hidden = !repeat;
 }
-blockTask.onchange = blockRepeat.onchange = blockEvery.oninput = updateBlockFields;
+blockTask.onchange = blockEvery.oninput = updateBlockFields;
+blockRepeat.onchange = () => {
+  updateBlockFields();
+  if (blockRepeat.value) blockEnd.scrollIntoView?.({block:"nearest"});
+};
 blockStart.onchange = () => {
   if (validDate(blockStart.value)) {
     if (blockRepeat.value !== "week" || !editingBlock) selectWeekdays([weekday(blockStart.value)]);

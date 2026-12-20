@@ -103,10 +103,12 @@ function filterTasks() {
   }
   const done = list.querySelectorAll('li[data-done="1"]').length;
   completedToggle.hidden = !done || Boolean(query);
-  completedToggle.textContent = `Done (${done})`;
+  completedToggle.textContent = `Show completed (${done})`;
   completedToggle.setAttribute("aria-label", `${showCompleted ? "Hide" : "Show"} completed tasks (${done})`);
-  completedToggle.setAttribute("aria-expanded", String(showCompleted));
+  completedToggle.setAttribute("aria-pressed", String(showCompleted));
+  document.querySelector("#result-count").textContent = query ? String(count + blockCount) : "";
   updateSearchLabel();
+  searchStatus.classList.toggle("visually-hidden", Boolean(query && (categories || blockCount)));
   searchStatus.hidden = !board || (!query && (!filtered || categories > 0));
   if (blockCount && query) {
     searchStatus.textContent = count + " matching tasks · " + blockCount + " calendar entries";
@@ -159,7 +161,7 @@ search.oninput = () => {
   if (scrolled) search.closest(".task-search").scrollIntoView({ block: "start" });
 };
 document.addEventListener("keydown", event => {
-  if (googleDialog.open || blockDialog.open || taskDialog.open || !document.querySelector("#settings-page").hidden) return;
+  if (document.querySelector("dialog[open]") || !document.querySelector("#settings-page").hidden) return;
   if (!filters.hidden) return;
   if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key === "/" && !event.target.matches("input, textarea, [contenteditable]")) {
@@ -179,6 +181,7 @@ document.addEventListener("pointerdown", event => {
 });
 completedToggle.onclick = () => {
   showCompleted = !showCompleted;
+  configureFilters();
   filterTasks();
 };
 
@@ -296,8 +299,7 @@ function editField(item, original, key, value) {
   else item[key] = value;
 }
 
-function updateTree(tasks, original, action, title, dueBy, details = {}, scope = currentList) {
-  const snapshot = sourceBoard(scope);
+function updateTree(tasks, original, action, title, dueBy, details = {}, scope = currentList, snapshot = sourceBoard(scope)) {
   const id = original.id;
   const byId = new Map(tasks.map(task => [task.id, task]));
   const task = byId.get(id);
@@ -863,19 +865,16 @@ function render() {
     remove.textContent = "Delete";
     remove.setAttribute("aria-label", "Delete " + task.title);
     const children = byParent.get(task.id) ?? [];
-    function changeTask(action, message, focusId) {
-      const undo = { message };
-      return save(store => updateTree(store, task, action), focusId, ".task-options", undo);
-    }
-
-    complete.onclick = () => changeTask("toggle", task.done ? "Task reopened." : "Task completed.", task.id);
-    remove.onclick = () => changeTask("delete", children.length ? "Task and subtasks deleted." : "Task deleted.", task.parentId);
+    remove.onclick = () => save(store => updateTree(store, task, "delete"), task.parentId, ".task-options",
+      {message: children.length ? "Task and subtasks deleted." : "Task deleted."});
     const check = document.createElement("button");
     check.className = "task-check";
     check.type = "button";
     check.setAttribute("aria-label", complete.textContent + " " + task.title);
-    check.onclick = complete.onclick;
+    bindCompletion(check, task, currentList);
+    complete.onclick = check.onclick;
     surface.dataset.swipe = complete.textContent;
+    surface.dataset.name = task.title;
     content.append(check, title);
     appendPriority(content, task);
     appendMember(content, task);
@@ -885,7 +884,11 @@ function render() {
       const done = children.filter(child => child.done).length;
       progress.textContent = `${done}/${children.length}`;
       progress.title = `${done} of ${children.length} subtasks done`;
-      content.append(progress);
+      const date = title.querySelector("time");
+      if (date) {
+        progress.textContent = " · " + progress.textContent;
+        date.append(progress);
+      } else content.append(progress);
     }
     content.append(options);
     actions.append(complete, remove);
@@ -912,7 +915,11 @@ function render() {
         else expanded.delete(task.id);
         setPanel(branch, fold, open, true);
       };
-      content.prepend(fold);
+      if (children.length) content.prepend(fold);
+      else {
+        fold.title = "Add subtask";
+        actions.prepend(fold);
+      }
       nested.setAttribute("aria-label", "Subtasks for " + task.title);
       nested.append(...children.map(child => renderTask(child, depth + 1)));
       branch.append(nested);
@@ -944,10 +951,49 @@ function render() {
   if (!calendar.hidden) renderCalendar();
 }
 
+// Serialize taps against the latest revision, but validate each branch against
+// what the person actually saw when they tapped it.
+const pendingChecks = new Map();
+let completionError = "";
+
+function bindCompletion(button, task, scope) {
+  const key = scope + "/" + task.id;
+  button.dataset.check = key;
+  if (pendingChecks.has(key)) button.setAttribute("aria-busy", "true");
+  button.onclick = () => {
+    if (loading || pendingChecks.has(key)) return;
+    closeOpenRow?.();
+    button.setAttribute("aria-busy", "true");
+    if (!pendingChecks.size) completionError = "";
+    pendingChecks.set(key, {task, scope, snapshot: sourceBoard(scope)});
+    flushActions();
+  };
+}
+
+async function flushActions() {
+  if (saving || loading) return;
+  if (!pendingChecks.size) return resumeNavigation();
+  const [key, pending] = pendingChecks.entries().next().value;
+  const { task, scope, snapshot } = pending;
+  const undo = { message: task.done ? "Task reopened." : "Task completed." };
+  const saved = await save(tasks => updateTree(tasks, task, "toggle", undefined, undefined, {}, scope, snapshot),
+    null, undefined, undo, scope);
+  if (pendingChecks.get(key) !== pending) return;
+  pendingChecks.delete(key);
+  for (const button of document.querySelectorAll('[data-check="' + key + '"]')) button.removeAttribute("aria-busy");
+  if (!saved) completionError = task.title + " — " + notice.textContent;
+  // A later successful check must not hide a failure earlier in this batch.
+  if (!pendingChecks.size && completionError) {
+    queuedTab = null;
+    showFailure(new Error(completionError));
+  }
+}
+
 async function save(operation, focusId, selector = ".task-options", undo, scope = currentList === "day" ? "personal" : currentList) {
   if (saving || loading || !board) return false;
   saving = true;
   try {
+    const keyboardAction = document.activeElement?.matches("button:focus-visible");
     await saveBoard(operation, undo, scope);
     status.textContent = "";
     dismissUndo();
@@ -960,13 +1006,11 @@ async function save(operation, focusId, selector = ".task-options", undo, scope 
       undoTimer = setTimeout(dismissUndo, 10000);
     }
     render();
+    if (keyboardAction && undo && document.activeElement === document.body) undoButton.focus({preventScroll:true});
     if (focusId != null) {
       const target = list.querySelector(`li[data-id="${focusId}"] ${selector}`);
       if (target && !target.disabled && !target.closest("[hidden]")) target.focus();
-      else if (undo) undoButton.focus();
       else if (target?.disabled) target.closest(".task-order")?.querySelector("button:not(:disabled)")?.focus();
-    } else if (undo) {
-      undoButton.focus();
     }
     return true;
   } catch (error) {
@@ -974,6 +1018,8 @@ async function save(operation, focusId, selector = ".task-options", undo, scope 
     return false;
   } finally {
     saving = false;
+    // Allow the caller to finish updating the dialog or the pending row first.
+    if (pendingChecks.size || queuedTab) setTimeout(flushActions, 0);
   }
 }
 
@@ -1145,12 +1191,14 @@ function describeDue(badge, task) {
   const year = task.dueBy.slice(0, 4);
   const text = task.dueBy === today ? "today" :
     shortDay.format(date) + (year === today.slice(0, 4) ? "" : " " + year);
+  const progress = badge.querySelector(".task-progress");
   badge.textContent = (overdue ? "Overdue · " : "Due ") + text;
   if (task.repeat) {
     const frequency = { day: "Daily", week: "Weekly", month: "Monthly", year: "Yearly" };
     badge.textContent += " · ↻ " + (task.every === 1 ? frequency[task.repeat] : "Every " + task.every + " " + task.repeat + "s");
   }
   if (task.remind) badge.textContent += " · " + task.remind + (task.early ? " day before" : "");
+  if (progress) badge.append(progress);
   badge.classList.toggle("late", overdue);
   badge.parentElement.setAttribute("aria-label", (task.done ? "Completed. " : "") +
     "Edit " + task.title + ", " + badge.textContent);
@@ -1166,6 +1214,7 @@ function showCalendar(open, mode = false) {
   setScheduleMode(open && mode && currentList !== "day");
   closeOpenRow?.();
   calendar.hidden = !open;
+  configureFilters();
   searchToggle.hidden = open;
   document.querySelector("#list-view").hidden = open;
   viewToggle.title = open ? "Show list" : "Show calendar";
@@ -1268,6 +1317,8 @@ function renderCalendar() {
     date.setDate(date.getDate() + 1);
   }
 
+  // Divide a consistent height between four, five or six actual weeks.
+  days.style.setProperty("--weeks", Math.ceil(((asDay(month + "-01").getDay() + 6) % 7 + days.childElementCount) / 7));
   const items = scheduled.get(selectedDay) || [];
   const byTask = new Map(board.tasks.map(task => [task.id, task]));
   const categories = new Map(board.categories.map(category => [category.id, category.name]));
@@ -1303,8 +1354,7 @@ function renderCalendar() {
     const check = document.createElement("button");
     check.className = "task-check";
     check.setAttribute("aria-label", (task.done ? "Reopen " : "Complete ") + task.title);
-    check.onclick = () => save(tasks => updateTree(tasks, task, "toggle"), null, undefined,
-      { message: task.done ? "Task reopened." : "Task completed." });
+    bindCompletion(check, task, currentList);
     const title = document.createElement("button");
     title.className = "task-title";
     title.textContent = task.title;
@@ -1455,7 +1505,8 @@ function configureFilters() {
   document.querySelector("#source-row").hidden = !day;
   sortOrder.options[0].textContent = day ? "Due date" : "Manual order";
   sortOrder.querySelector('[value="due"]').hidden = day;
-  filterToggle.classList.toggle("active", filtering() || Boolean(sortOrder.value));
+  completedToggle.disabled = !calendar.hidden;
+  filterToggle.classList.toggle("active", filtering() || Boolean(sortOrder.value) || (showCompleted && calendar.hidden));
 }
 
 function closeFilters() {
@@ -1463,6 +1514,7 @@ function closeFilters() {
   filterToggle.setAttribute("aria-expanded", "false");
 }
 function resetFilters() {
+  showCompleted = false;
   filters.reset();
   closeFilters();
   filterToggle.classList.remove("active");
@@ -1486,6 +1538,7 @@ filters.onsubmit = event => {
   filterToggle.focus();
 };
 document.querySelector("#filter-reset").onclick = () => {
+  showCompleted = false;
   filters.reset();
   applyFilters();
 };
@@ -1553,6 +1606,8 @@ function renderDay() {
   }
   entries.sort((a, b) => displayOrder(a.task, b.task));
   completedToggle.hidden = true;
+  searchStatus.classList.remove("visually-hidden");
+  document.querySelector("#result-count").textContent = query ? String(entries.length) : "";
   updateSearchLabel();
   planButton.textContent = planning ? "Done" : "Choose tasks";
   planButton.setAttribute("aria-pressed", String(planning));
@@ -1572,6 +1627,7 @@ function renderDay() {
     title.setAttribute("aria-haspopup", "dialog");
     title.onclick = () => openTaskDialog({ task, scope });
     const origin = document.createElement("small");
+    origin.title = path;
     origin.textContent = path;
     title.append(origin);
     if (task.dueBy) {
@@ -1593,8 +1649,7 @@ function renderDay() {
     } else {
       action.className = "task-check";
       action.setAttribute("aria-label", "Complete " + task.title);
-      action.onclick = () => save(tasks => updateTree(tasks, task, "toggle", undefined, undefined, {}, scope),
-        null, undefined, { message: "Task completed." }, scope);
+      bindCompletion(action, task, scope);
     }
     row.append(action, title);
     appendPriority(row, task);

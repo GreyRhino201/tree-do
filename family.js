@@ -25,6 +25,7 @@ let requestNumber = 0;
 let settingsOpen = false;
 let settingsFamily;
 let settingsRequest = 0;
+let queuedTab = null;
 
 function showFailure(error) {
   notice.textContent = error.message || "Connection failed. Please try again.";
@@ -57,6 +58,9 @@ async function rpc(scope, body = {}) {
 
 function clearList() {
   cancelTaskHold();
+  pendingChecks.clear();
+  completionError = "";
+  byId("overlap-dialog").close();
   resetView();
   board = undefined;
   familyId = undefined;
@@ -88,7 +92,7 @@ function clearList() {
 }
 
 function hasDraft() {
-  return taskHold || googleDialog.open || blockDialog.open || taskDialog.open || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
+  return taskHold || document.querySelector("dialog[open]") || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
 }
 
 function actionButton(label, callback) {
@@ -146,7 +150,7 @@ async function loadList(scope, params = {}, background = false, navigate = false
     const [data, shared] = scope === "day"
       ? await Promise.all([rpc("personal"), rpc("family")])
       : [await rpc(scope, params)];
-    if (request !== requestNumber || !userId) return;
+    if (request !== requestNumber || !userId || (navigate && queuedTab && queuedTab !== scope)) return;
     if (background && (saving || loading || currentList !== scope)) return;
     const roster = scope === "personal" ? [] : familyMembers(shared || data);
     const changed = switching || !board || data.id !== familyId || data.revision !== revision ||
@@ -198,6 +202,7 @@ async function loadList(scope, params = {}, background = false, navigate = false
       loading = false;
       loadStatus.hidden = true;
       byId("workspace").inert = false;
+      if (queuedTab) resumeNavigation();
     }
   }
 }
@@ -263,15 +268,27 @@ async function saveBoard(operation, undo, scope) {
   throw Error("This list is busy. Your change wasn’t saved. Try saving again.");
 }
 
-for (const scope of ["personal", "family", "day"]) {
-  byId(scope + "-list").onclick = () => {
-    if (settingsOpen && scope === currentList && board) {
-      closeSettings();
-      refreshVisible();
-      return;
-    }
+function resumeNavigation() {
+  if (!queuedTab || !userId || loading || saving || pendingChecks.size) return;
+  const scope = queuedTab;
+  queuedTab = null;
+  if (scope === "settings") {
+    if (!settingsOpen) openSettings();
+  } else if (scope === currentList && board) {
+    if (settingsOpen) closeSettings();
+    refreshVisible();
+  } else {
     loadList(scope, {}, false, true);
-  };
+  }
+}
+
+function navigateTo(scope) {
+  queuedTab = scope;
+  resumeNavigation();
+}
+
+for (const scope of ["personal", "family", "day"]) {
+  byId(scope + "-list").onclick = () => navigateTo(scope);
 }
 byId("refresh-invites").onclick = () => loadList("family");
 byId("retry").onclick = () => loadList(currentList);
@@ -332,6 +349,7 @@ auth.onAuthStateChange((event, session) => {
     googleStatus.textContent = "";
     byId("google-detail").close();
     requestNumber++;
+    queuedTab = null;
     settingsOpen = false;
     byId("settings-page").hidden = true;
     clearList();
@@ -464,16 +482,14 @@ async function openSettings(existing) {
 function closeSettings() {
   settingsRequest++;
   settingsOpen = false;
-  if (!calendar.hidden && !googlePeriod) reloadGoogle();
+  if (!calendar.hidden && (!googlePeriod || googlePeriod.stale)) reloadGoogle();
   if (calendar.hidden && board && currentList !== "day") filterTasks();
   byId("settings-page").hidden = true;
   updateTabs();
   byId("workspace").hidden = !board;
   if (window.scrollY) window.scrollTo(0, 0);
 }
-byId("settings-toggle").onclick = () => {
-  if (!settingsOpen && !loading) openSettings();
-};
+byId("settings-toggle").onclick = () => navigateTo("settings");
 
 const pushOptions = byId("push-options");
 const pushInfo = byId("push-info");

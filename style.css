@@ -45,8 +45,11 @@ html { scroll-padding-block: 4rem 5rem; }
 #search-status { margin: .25rem 0; }
 .tips { margin: 0; line-height: 1.5; }
 .tips p { margin: 0 .5rem .75rem; }
-#completed-toggle { font-size: .8rem; padding-inline: .35rem; }
-#completed-toggle[aria-expanded=true] { background: var(--wash); }
+#completed-toggle { text-align: left; font-size: .9rem; }
+#completed-toggle[aria-pressed=true] { background: var(--wash); }
+#completed-toggle[aria-pressed=true]::after { content: "✓"; float: right; }
+#completed-toggle:disabled { display: none; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .search-field { position: relative; display: flex; flex: 1; min-width: 0; }
 .row, .task-content { display: flex; align-items: center; gap: .4rem; }
 .row { margin-top: .5rem; }
@@ -74,21 +77,32 @@ li { list-style: none; margin-bottom: .22rem; }
   transition: none;
   user-select: none;
 }
-.actions-open > .task-surface > .task-content:not(.dragging) {
-  /* Expose the buttons to hit testing immediately when the swipe ends. */
-  transition: none;
-}
 .task-options { flex: 0 0 44px; padding: 0; color: var(--accent); background: transparent; font-size: 1.25rem; }
 .task-actions { position: absolute; inset: 0 0 0 auto; width: var(--action-width); display: flex; }
-.task-actions button { flex: 1; padding-inline: .5rem; border-radius: 0; }
+.task-actions button { flex: 1; padding-inline: .35rem; border-radius: 0; }
+.task-surface:has(.task-actions .empty) { --action-width: 12.5rem; }
+.task-actions .task-fold.empty { flex: 0 0 44px; background: var(--wash); }
+.actions-open > .task-surface:not(:has(.dragging))::after {
+  content: attr(data-name); position: absolute; inset: 0 var(--action-width) 0 0; z-index: 2;
+  background: var(--surface); padding: .5rem; align-content: center;
+  font-size: .82rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; pointer-events: none;
+}
+.task-check[aria-busy=true]::before {
+  content: "✓"; background: var(--wash); color: var(--accent); border-color: var(--accent);
+}
+li[data-done="1"] .task-check[aria-busy=true]::before { content: ""; background: transparent; }
 .task-delete { background: #ad2828; color: white; }
 @media (prefers-reduced-motion: reduce) { .task-content { transition: none; } }
 .task-title { flex: 1; min-width: 0; overflow-wrap: anywhere; text-align: left; padding: 0; background: transparent; color: inherit; }
 li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
 [hidden] { display: none !important; }
 .task-search { position: sticky; top: 0; z-index: 2; background: var(--page); padding-block: .32rem; margin: 0; }
-.task-search:has(.search-field[hidden]) { position: static; justify-content: flex-end; padding: 0; }
-.task-search:has(.search-field[hidden]):has(#completed-toggle[hidden]) { display: none; }
+.task-search:has(.search-field[hidden]) { display: none; }
+#result-count {
+  position: absolute; right: 2.7rem; top: 50%; transform: translateY(-50%);
+  color: var(--secondary); font-size: .8rem; pointer-events: none;
+}
+#search:not(:placeholder-shown) { padding-right: 5rem; }
 #clear-search {
   position: absolute;
   right: 0;
@@ -150,8 +164,8 @@ li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
 }
 li[data-done="1"] > .task-surface .task-check::before { content: "✓"; background: var(--accent); border-color: var(--accent); }
 .task-progress { flex: 0 0 auto; color: var(--secondary); font-size: .75rem; }
-body:has(:is(#task-dialog, #block-dialog, #google-detail)[open]) { overflow: hidden; }
-:is(#task-dialog, #block-dialog, #google-detail) {
+body:has(dialog[open]) { overflow: hidden; }
+:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog) {
   width: min(100% - 1.5rem, 26rem);
   max-width: none;
   max-height: 90vh;
@@ -164,10 +178,16 @@ body:has(:is(#task-dialog, #block-dialog, #google-detail)[open]) { overflow: hid
   background: var(--surface);
   box-shadow: 0 1rem 3rem #0003;
 }
-:is(#task-dialog, #block-dialog, #google-detail)::backdrop { background: #0006; }
-:is(#task-dialog, #block-dialog, #google-detail) header { justify-content: space-between; }
-:is(#task-dialog, #block-dialog, #google-detail) h2 { font-size: 1.15rem; margin: 0; }
-#task-dialog-title:focus { outline: none; }
+:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog)::backdrop { background: #0006; }
+:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog) header { justify-content: space-between; }
+:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog) h2 { font-size: 1.15rem; margin: 0; }
+#task-dialog-title:focus, #overlap-heading:focus { outline: none; }
+#overlap-dialog { padding-bottom: .75rem; }
+#overlap-dialog header button { font-size: 1.4rem; width: 44px; }
+/* Keep the typing line stationary as parsed details appear below it. */
+#task-dialog:has(#task-expand:not([hidden])) {
+  margin-block: clamp(5dvh, 50dvh - 16rem, 28dvh) auto;
+}
 #task-close { font-size: 1.5rem; width: 44px; height: 44px; margin-right: -.5rem; }
 .title-editor {
   display: grid;
@@ -217,6 +237,17 @@ main:has(#workspace:not([hidden]) #list-view:not([hidden])) {
   color: var(--page);
 }
 #undo { background: var(--page); color: var(--text); }
+#workspace:has(#calendar:not([hidden])) #undo-bar {
+  position: static; transform: none; width: auto; padding: 0; background: transparent;
+}
+#workspace:has(#calendar:not([hidden])) #undo-message {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+#workspace:has(#calendar:not([hidden])) #undo { color: var(--accent); background: var(--wash); }
+@media (max-height: 480px) {
+  #undo-bar { left: auto; right: .6rem; width: auto; transform: none; padding: .15rem; }
+  #undo-message { position: absolute; clip-path: inset(50%); }
+}
 .app-footer { margin-top: 1.5rem; color: var(--secondary); font-size: .7rem; text-align: center; }
 #new-category { display: block; margin: .5rem auto 0; font-size: .875rem; }
 .category-heading { display: flex; align-items: center; gap: .35rem; margin-top: .15rem; }
@@ -344,6 +375,11 @@ main { position: relative; }
   #load-status { animation: loading-spin .8s linear infinite, loading-show .12s .18s backwards; }
 }
 #list-title, #settings-page h1 { font-size: 1.3rem; overflow-wrap: anywhere; }
+#list-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 380px) {
+  #login .row { flex-direction: column; align-items: stretch; }
+  #login .row input { width: 100%; }
+}
 #family { font-size: .85rem; }
 #family span { flex: 1; overflow-wrap: anywhere; }
 #invitations { display: grid; gap: .5rem; }
@@ -393,6 +429,7 @@ main { position: relative; }
   font-size: .9rem;
 }
 #filters > :is(label, div), #day-tools { display: flex; align-items: center; justify-content: space-between; }
+@media (max-height: 480px) { #filters { max-height: calc(100dvh - 7rem); } }
 #filters select {
   font: inherit;
   font-size: 1rem;
@@ -407,7 +444,7 @@ main { position: relative; }
 #plan-day { font-weight: 600; }
 #tasks > ul { margin: 0; }
 #tasks > ul .task-content { border-radius: .5rem; padding: .3rem .4rem .3rem 0; }
-#tasks > ul .task-title small { display: block; font-size: .76rem; color: var(--secondary); margin-top: .12rem; }
+#tasks > ul .task-title small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: .76rem; color: var(--secondary); margin-top: .12rem; }
 .day-pick { flex: 0 0 42px; font-size: 1.25rem; }
 .priority {
   min-width: 1.35rem;
@@ -507,10 +544,10 @@ main { position: relative; }
 }
 .weekdays, #days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .18rem; }
 .weekdays { font-size: .75rem; text-align: center; color: var(--secondary); margin-bottom: .35rem; }
-#days { margin-bottom: 1rem; }
+#days { margin-bottom: .6rem; height: max(17.5rem, 270px); grid-template-rows: repeat(var(--weeks, 5), minmax(0, 1fr)); }
 #days button {
   position: relative; display: flex; flex-direction: column; align-items: center;
-  height: 3.2rem; padding: .3rem 0; gap: .1rem; font-size: .86rem; background: var(--surface); color: var(--text);
+  min-height: 0; padding: .12rem 0; gap: 0; font-size: .86rem; background: var(--surface); color: var(--text);
 }
 #days button[aria-current] { box-shadow: inset 0 0 0 2px var(--accent); font-weight: 700; }
 #days button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
@@ -731,7 +768,7 @@ main { position: relative; }
 #schedule.compact { --half-hour: 18px; --event-min: var(--half-hour); }
 #schedule-grid {
   display: flex; flex-direction: column; border-radius: .75rem; overflow: hidden;
-  max-height: max(45dvh, 100dvh - 19rem); background: var(--surface);
+  background: var(--surface); min-height: 7rem; flex: 1 1 auto;
 }
 #schedule-scroll, #schedule-head { overflow-y: auto; scrollbar-gutter: stable; }
 #schedule-scroll { min-height: 0; }
@@ -739,18 +776,23 @@ main { position: relative; }
 #schedule-grid:has(#schedule-scroll:focus-visible) #schedule-head { background: var(--wash); }
 #schedule-head, #schedule-body { display: grid; grid-template-columns: 2.8rem repeat(var(--columns), minmax(0,1fr)); }
 #schedule-head { flex: none; border-bottom: 1px solid var(--rule); max-height: 20dvh; }
-@media (max-width: 639px) {
-  main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden])) {
-    display: flex; flex-direction: column; height: calc(100dvh - var(--top-gap) - var(--bottom-gap));
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-  }
-  #workspace:has(#calendar:not([hidden]) #schedule:not([hidden])),
-  #calendar:has(#schedule:not([hidden])), #schedule {
-    display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto;
-  }
-  #schedule-grid { min-height: 9rem; max-height: none; flex: 1 1 auto; }
-  #schedule-scroll { overscroll-behavior-y: contain; }
-  .schedule-help { margin-bottom: 0; }
+main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden])) {
+  display: flex; flex-direction: column; height: calc(100dvh - var(--top-gap) - var(--bottom-gap));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+#workspace:has(#calendar:not([hidden]) #schedule:not([hidden])),
+#calendar:has(#schedule:not([hidden])), #schedule {
+  display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto;
+}
+#schedule-scroll, #schedule-head { overscroll-behavior-y: contain; }
+#schedule.single #schedule-head button:first-child { display: none; }
+#schedule.single #schedule-head:not(:has(.all-day)) { display: none; }
+#schedule .month-nav { margin-block: .2rem; }
+@media (max-height: 480px) and (min-width: 540px) {
+  #calendar:has(#schedule:not([hidden])) { position: relative; }
+  #calendar:has(#schedule:not([hidden])):has(#google-message:empty) #calendar-modes { position: absolute; width: 9rem; top: .25rem; }
+  #google-message:empty ~ #schedule .month-nav { margin-left: 9.5rem; }
+  #schedule-head { max-height: 16dvh; }
 }
 #schedule-head > div { min-width: 0; padding: .16rem; }
 #schedule-head button {
@@ -794,7 +836,7 @@ main { position: relative; }
 }
 .compact .schedule-column button.time-below { flex-direction: column; }
 .compact .schedule-column .title-only small { visibility: hidden; position: absolute; }
-.schedule-help, #series-note { font-size: .8rem; color: var(--secondary); }
+#series-note { font-size: .8rem; color: var(--secondary); }
 :is(#block-heading, #google-event-name):focus { outline: none; }
 :is(#block-form, #google-editor) { display: grid; grid-template-columns: minmax(0,1fr); gap: .55rem; padding-bottom: .8rem; }
 :is(#block-form, #google-editor) label, .clock-row { display: grid; grid-template-columns: 5.4rem minmax(0,1fr); align-items: center; font-size: .88rem; }
@@ -806,14 +848,18 @@ main { position: relative; }
 :is(#block-form, #google-editor) #block-every { width: 5rem; }
 :is(#block-error, #google-event-error), :is(#block-delete, #google-event-delete) { color: var(--error); }
 :is(#block-error, #google-event-error):empty { display: none; }
-:is(#block-form, #google-editor) footer { display: flex; justify-content: flex-end; gap: .4rem; }
+:is(#block-form, #google-editor) footer {
+  display: flex; justify-content: flex-end; gap: .4rem; position: sticky; bottom: 0;
+  background: var(--surface); padding-block: .4rem; z-index: 1;
+}
+:is(#block-dialog, #google-detail) { scroll-padding-bottom: 4rem; }
 :is(#block-delete, #google-event-delete) { margin-right: auto; }
 @media (hover: hover) {
   .block-row:hover, #schedule-head button:hover, .schedule-column button:hover { filter: brightness(.92); }
 }
 @media (min-width: 640px) {
-  html:not(.wide-view) main:has(#calendar:not([hidden]) #schedule:not([hidden])) {
-    width: min(100% - 1.5rem, 70rem);
+  html:not(.wide-view) #schedule:not(.single) #schedule-grid {
+    align-self: center; width: min(100vw - 1.5rem, 70rem);
   }
 }
 
@@ -856,5 +902,5 @@ main { position: relative; }
   border-left-color: var(--event-colour);
   background: color-mix(in srgb, var(--event-colour) 20%, var(--surface));
 }
-.month-colours { position: absolute; inset: auto 15% .15rem; display: flex; justify-content: center; gap: 2px; }
+.month-colours { position: absolute; inset: auto 15% .08rem; display: flex; justify-content: center; gap: 2px; }
 .month-colours i { flex: 1; max-width: .8rem; height: 3px; border-radius: 2px; box-shadow: 0 0 0 .5px var(--surface); }

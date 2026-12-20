@@ -117,7 +117,7 @@ async function googleSettings(message) {
         ...(shared ? {shared:shared.value,family:result.family} : {})});
       link = saved.link;
       googleStatus.textContent = "Calendar settings saved.";
-      reloadGoogle();
+      reloadGoogle(true);
     }));
   }
   googleActions.append(googleButton("Disconnect",async () => {
@@ -127,7 +127,7 @@ async function googleSettings(message) {
     }
     const {revoked} = await googleRequest("disconnect",{link});
     googleActions.replaceChildren();
-    reloadGoogle();
+    reloadGoogle(true);
     await googleSettings(revoked ? "Disconnected." : "Disconnected. Check app access in your Google account.");
   },true));
 }
@@ -145,9 +145,11 @@ function resetGoogle() {
   clearTimeout(googleTimer);
   googleMessage.textContent = "";
 }
-function reloadGoogle() {
-  resetGoogle();
-  if (userId && board && !calendar.hidden) renderCalendar();
+function reloadGoogle(reset = false) {
+  if (reset) resetGoogle();
+  if (!userId || !board || calendar.hidden) return;
+  if (!googlePeriod) return renderCalendar();
+  googleRange(googlePeriod.first, googlePeriod.until, true);
 }
 
 // A local clock can skip an hour or repeat it. Reject skipped times rather
@@ -200,26 +202,39 @@ function googleSegments(events, first, until) {
   return days;
 }
 
-function googleRange(first,until) {
+function googleRange(first,until,refresh = false) {
   if (!userId || calendar.hidden || currentList === "day") return;
   const family = currentList === "family" ? familyId : null;
   const key = [userId,family,first,until,Intl.DateTimeFormat().resolvedOptions().timeZone].join("/");
-  if (googlePeriod?.key === key) return;
-  resetGoogle();
-  const period = googlePeriod = {key};
+  const previous = googlePeriod?.key === key ? googlePeriod : null;
+  if (previous && !refresh) return;
+  if (!previous) resetGoogle();
+  clearTimeout(googleTimer);
+  const period = googlePeriod = {key,first,until,destination:previous?.destination};
   const midnight = day => new Date(day+"T00:00:00").toISOString();
   googleRequest("events",{family,start:midnight(first),end:midnight(until)}).then(result=>{
     if (googlePeriod !== period) return;
     period.destination = result.destination || null;
-    googleDays = googleSegments(result.events || [],first,until);
-    if (result.partial) googleMessage.textContent = "Some Google events are unavailable. Check Google Calendar in Settings.";
-    if (googleDays.size) renderCalendar();
+    const events = result.events || [];
+    period.signature = JSON.stringify(events);
+    googleMessage.textContent = result.partial ? "Some Google events are unavailable. Check Google Calendar in Settings." : "";
+    // Unchanged events keep their DOM nodes, focus and scroll anchors.
+    if (period.signature === previous?.signature) return;
+    const hadEvents = googleDays.size > 0;
+    googleDays = googleSegments(events,first,until);
+    if (hadEvents || googleDays.size) renderCalendar();
   }).catch(()=>{
-    if (googlePeriod === period) googleMessage.textContent = "Google Calendar unavailable. Tree Do tasks are still here.";
+    if (googlePeriod !== period) return;
+    if (googleDays.size) {
+      googleDays.clear();
+      renderCalendar();
+    }
+    period.destination = undefined;
+    googleMessage.textContent = "Google Calendar unavailable. Tree Do tasks are still here.";
   });
   googleTimer = setTimeout(()=>{
     if (!document.hidden && !settingsOpen) reloadGoogle();
-    else googlePeriod = undefined;
+    else period.stale = true;
   },120000);
 }
 document.addEventListener("visibilitychange",()=>{
@@ -264,8 +279,11 @@ function googleDetail(event) {
 }
 
 function refreshGoogleEvents() {
-  if (!calendar.hidden) reloadGoogle();
-  else if (upcoming) {
+  if (!calendar.hidden) {
+    const previous = googlePeriod;
+    renderCalendar();
+    if (previous === googlePeriod) reloadGoogle();
+  } else if (upcoming) {
     upcoming.controller.abort();
     upcoming = {controller:new AbortController(),events:[],more:upcoming.more,message:"Loading calendar…"};
     filterTasks();
@@ -442,8 +460,9 @@ async function submitEvent(value) {
   if (form !== eventForm || !blockDialog.open) return;
   blockDialog.close();
   selectedDay = event.date;
-  resetGoogle();
-  if (calendar.hidden) showCalendar(true,true);
+  const opening = calendar.hidden;
+  if (opening) showCalendar(true,true);
   if (scheduleVisible()) scrollToMinute = Math.max(0,value.from-45);
-  renderCalendar();
+  if (opening) renderSchedule();
+  else refreshGoogleEvents();
 }
