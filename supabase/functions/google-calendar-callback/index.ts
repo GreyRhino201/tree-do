@@ -21,12 +21,12 @@ type Source = { token:string };
 type Calendar = { id: string; summary: string; summaryOverride?: string; backgroundColor?: string; primary?: boolean };
 type Stamp = { dateTime?: string; date?: string; timeZone?:string };
 type EventItem = {
-  id:string; etag:string; start:Stamp; end:Stamp; summary?:string; visibility?:string;
+  id:string; etag:string; colorId?:string; start:Stamp; end:Stamp; summary?:string; visibility?:string;
   status:string; eventType?:string; locked?:boolean; recurringEventId?:string;
   recurrence?:string[]; extendedProperties?:{ private?:{ treeDoCreator?:string } };
 };
 type Rights = { family:boolean; owner:boolean; actor:string };
-const eventFields = "id,etag,start,end,status,visibility,summary,eventType,locked,recurringEventId,recurrence,extendedProperties";
+const eventFields = "id,etag,colorId,start,end,status,visibility,summary,eventType,locked,recurringEventId,recurrence,extendedProperties";
 function hiddenEvent(event:EventItem, rights:Rights) {
   return rights.family && ["private","confidential"].includes(event.visibility || "");
 }
@@ -94,12 +94,19 @@ async function sourceEvents(bearer:string, target:Target, timeMin:string, timeMa
       title:hide ? "Busy" : (event.summary || "Untitled event").slice(0,200),
       start:event.start.date || event.start.dateTime, end:event.end.date || event.end.dateTime,
       edit:editable(event,rights) ? {id:event.id,etag:event.etag,key:target.key,recurring:Boolean(event.recurringEventId)} : undefined,
-      colour:target.colour
+      colorId:hide ? undefined : event.colorId, colour:target.colour
     }];
   });
 }
 
+function eventColor(value:unknown) {
+  if (typeof value !== "string" || !/^(?:[1-9]|10|11)$/.test(value))
+    throw new PublicError("Choose a valid event colour.");
+  return value;
+}
+
 type Draft = {
+  colorId?:string;
   title:string; date:string; from:number; to:number; repeat:string; every:number;
   weekdays:number[]; until:string; timeZone:string; requestId:string;
 };
@@ -140,6 +147,7 @@ async function insertEvent(bearer:string, target:Target, actor:string, draft:Dra
   const response = await fetch(endpoint+"?fields=id", {
     method:"POST", headers, redirect:"error", signal:AbortSignal.timeout(12000),
     body:JSON.stringify({id,summary:title.trim(),start:stamp(from),end:stamp(to),
+      colorId:draft.colorId === undefined ? undefined : eventColor(draft.colorId),
       extendedProperties:family ? {private:{treeDoCreator:actor}} : undefined,
       recurrence:recurrence.length ? recurrence : undefined})
   });
@@ -151,9 +159,11 @@ async function insertEvent(bearer:string, target:Target, actor:string, draft:Dra
   if (!response.ok) throw new PublicError("Google couldn’t save this event. Check calendar access and try again.");
 }
 
-type Change = { id:string; etag:string; title?:string; start?:string; end?:string };
+type Change = { colorId?:string|null; id:string; etag:string; title?:string; start?:string; end?:string };
 function eventPatch(event:EventItem, change:Change) {
-  const patch:{summary?:string;start?:Stamp;end?:Stamp} = {};
+  const patch:{summary?:string;start?:Stamp;end?:Stamp;colorId?:string|null} = {};
+  // Omit unchanged colours. Explicit null restores the calendar default.
+  if (change.colorId !== undefined) patch.colorId = change.colorId === null ? null : eventColor(change.colorId);
   if (change.title !== undefined) {
     if (typeof change.title!=="string" || !change.title.trim() || change.title.length>200)
       throw new PublicError("Enter a title of up to 200 characters.");
@@ -253,7 +263,7 @@ Deno.serve(async req => {
         await insertEvent(bearer,target,actor,body.event,family);
         return json({created:true});
       }
-      const destination = target ? {name:target.name,key:target.key} : null;
+      const destination = target ? {name:target.name,key:target.key,colour:target.colour} : null;
       if (!target || body.action === "target") return json({events:[],destination});
       const first = new Date(body.start), last = new Date(body.end);
       if (!(last > first && +last - +first <= 40 * 86400000)) return json({},400);

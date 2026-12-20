@@ -1222,6 +1222,18 @@ function renderCalendar() {
       count.textContent = pending + blocks.length + external || "✓";
       count.className = pending && key < today ? "late" : "";
       button.append(count);
+      const colours = new Set([...blocks, ...googleOn(key)].map(eventColour));
+      if (colours.size) {
+        const markers = document.createElement("div");
+        markers.className = "month-colours";
+        markers.setAttribute("aria-hidden","true");
+        for (const colour of [...colours].slice(0,4)) {
+          const mark = document.createElement("i");
+          mark.style.backgroundColor = colour;
+          markers.append(mark);
+        }
+        button.append(markers);
+      }
     }
     button.onclick = () => {
       selectDay(key);

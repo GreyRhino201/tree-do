@@ -708,18 +708,28 @@ main { position: relative; }
 #block-days button[aria-pressed=true], #schedule-head button[aria-current] { background: var(--accent); color: var(--on-accent); }
 #schedule-label { flex: 1; text-align: center; }
 #schedule-today { background: var(--surface); padding-inline: .6rem; font-size: .83rem; }
-#schedule-scroll {
-  overflow: auto; max-height: max(45dvh, 100dvh - 19rem); background: var(--surface);
-  border-radius: .75rem; scroll-padding-top: 6rem;
+#schedule-grid {
+  display: flex; flex-direction: column; border-radius: .75rem; overflow: hidden;
+  max-height: max(45dvh, 100dvh - 19rem); background: var(--surface);
 }
-@media (min-width: 640px) {
-  #schedule-scroll:focus-visible { outline: none; }
-  #schedule-scroll:focus-visible #schedule-head { background: var(--wash); }
-}
+#schedule-scroll, #schedule-head { overflow-y: auto; scrollbar-gutter: stable; }
+#schedule-scroll { min-height: 0; }
+#schedule-scroll:focus-visible { outline: none; }
+#schedule-grid:has(#schedule-scroll:focus-visible) #schedule-head { background: var(--wash); }
 #schedule-head, #schedule-body { display: grid; grid-template-columns: 2.8rem repeat(var(--columns), minmax(0,1fr)); }
-#schedule-head {
-  position: sticky; top: 0; z-index: 1; background: var(--surface);
-  border-bottom: 1px solid var(--rule); max-height: 20dvh; overflow-y: auto;
+#schedule-head { flex: none; border-bottom: 1px solid var(--rule); max-height: 20dvh; }
+@media (max-width: 639px) {
+  main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden])) {
+    display: flex; flex-direction: column; height: calc(100dvh - 2 * clamp(.5rem, 2vh, 1.25rem));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  #workspace:has(#calendar:not([hidden]) #schedule:not([hidden])),
+  #calendar:has(#schedule:not([hidden])), #schedule {
+    display: flex; flex-direction: column; min-height: 0; flex: 1 1 auto;
+  }
+  #schedule-grid { min-height: 9rem; max-height: none; flex: 1 1 auto; }
+  #schedule-scroll { overscroll-behavior-y: contain; }
+  .schedule-help { margin-bottom: 0; }
 }
 #schedule-head > div { min-width: 0; padding: .16rem; }
 #schedule-head button {
@@ -782,5 +792,35 @@ main { position: relative; }
 #google-detail { padding: 1rem; overflow-wrap: anywhere; }
 #google-event-note { margin: .55rem 0 .85rem; }
 #google-editor { padding-bottom: 0; }
-.google-block { background: var(--wash); border-left-style: solid; }
+
 #block-list .calendar-note { font-size: .79rem; color: var(--secondary); margin: .25rem .25rem .45rem; }
+
+.event-colours { display: grid; grid-template-columns: 5.4rem minmax(0,1fr); align-items: center; font-size: .88rem; }
+.event-colours small { display: block; color: var(--secondary); margin-top: .15rem; }
+.event-colours > div { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: .12rem; }
+.event-colours button {
+  position: relative; display: grid; place-items: center; min-height: 36px;
+  min-width: 0; padding: 0; background: transparent;
+}
+.event-colours button::before {
+  content: ""; width: min(1.48rem,80%); aspect-ratio: 1; background: var(--swatch);
+  border-radius: .4rem; border: 1px solid #0002;
+}
+.event-colours button:first-child::before {
+  background: linear-gradient(135deg,var(--swatch) 44%,var(--surface) 44% 56%,var(--swatch) 56%);
+}
+.event-colours [aria-pressed=true]::before { outline: 2px solid var(--text); outline-offset: 2px; }
+.event-colours [aria-pressed=true]::after {
+  content: "✓"; position: absolute; background: #000a; color: white; font-size: .72rem;
+  font-weight: bold; border-radius: .25rem; width: 1rem; line-height: 1rem;
+}
+@media (max-width: 360px) {
+  .event-colours { grid-template-columns: 1fr; }
+  .event-colours small { display: inline; margin-left: .5rem; }
+}
+.schedule-column .time-block {
+  border-left-color: var(--event-colour);
+  background: color-mix(in srgb, var(--event-colour) 20%, var(--surface));
+}
+.month-colours { position: absolute; inset: auto 15% .15rem; display: flex; justify-content: center; gap: 2px; }
+.month-colours i { flex: 1; max-width: .8rem; height: 3px; border-radius: 2px; box-shadow: 0 0 0 .5px var(--surface); }

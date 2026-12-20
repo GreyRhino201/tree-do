@@ -586,6 +586,7 @@ test("family calendar shares a weekly series, merges task additions and keeps Pe
   assert.equal(a("#calendar-category").hidden, false);
   a("#add-block").click();
   a("#block-title").value = "Swimming";
+  a('#block-colour button[value="3"]').click();
   a("#block-start").value = "2026-03-23";
   a("#block-start").onchange();
   a("#block-repeat").value = "week";
@@ -607,6 +608,7 @@ test("family calendar shares a weekly series, merges task additions and keeps Pe
   assert.equal(server.data.board.tasks.length, 1);
   const [block] = server.data.board.blocks;
   assert.equal(block.to - block.from, 5);
+  assert.equal(block.colorId,"3");
   assert.deepEqual(block.weekdays, [0,2]);
   const win = a("#calendar").ownerDocument.defaultView;
   a("#open-schedule").click();
@@ -893,4 +895,23 @@ test("Amsterdam edits reject skipped times and preserve the second autumn hour",
     "2026-10-25","2026-10-26").get("2026-10-25")[0];
   assert.equal(overlap.to-overlap.from,20);
   assert.equal(overlap.timeLabel,"02:50 UTC+02:00 – 02:10 UTC+01:00");
+});
+
+test("Google colour-only edits use the selected colour, then return to calendar default",async t=>{
+  const server=shared(), changes=[];
+  server.google=args=>{
+    if(args.action==="update") changes.push(args.event);
+    return {};
+  };
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  for (const [before,after] of [["1","9"],["9",""]]) {
+    win.googleDetail({title:"Yoga",colorId:before,start:"2027-01-01T10:00:00",end:"2027-01-01T11:00:00",
+      edit:{key:"shared",id:"evt",etag:"v1"}});
+    assert.equal(a('#google-event-colour [aria-pressed=true]').value,before);
+    a('#google-event-colour button[value="'+after+'"]').click();
+    a("#google-editor").requestSubmit();
+    await until(()=>!a("#google-detail").open);
+    assert.deepEqual(changes.at(-1),{id:"evt",etag:"v1",colorId:after || null});
+  }
 });

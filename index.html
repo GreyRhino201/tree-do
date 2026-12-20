@@ -132,9 +132,11 @@
             <button type="button" id="schedule-next" aria-label="Next period">›</button>
             <button type="button" id="schedule-today">Today</button>
           </div>
-          <div id="schedule-scroll" tabindex="0" aria-label="Scheduled hours">
+          <div id="schedule-grid">
             <div id="schedule-head"></div>
-            <div id="schedule-body"></div>
+            <div id="schedule-scroll" tabindex="0" aria-label="Scheduled hours">
+              <div id="schedule-body"></div>
+            </div>
           </div>
           <p class="schedule-help">Tap a time to add a block. Lines show task reminders.</p>
         </section>
@@ -268,7 +270,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.25</span>
+        <span class="app-version">v1.26</span>
       </footer>
     </section>
   </main>
@@ -289,6 +291,7 @@
     <p id="google-event-note"></p>
     <form id="google-editor">
       <label>Title<input id="google-event-title" type="text" maxlength="200" required></label>
+      <div id="google-event-colour" class="event-colours" role="group" aria-label="Event colour"></div>
       <label>Start date<input id="google-event-start" type="date" required></label>
       <label>From<input id="google-event-from" type="time" required></label>
       <label>End date<input id="google-event-end" type="date" required></label>
@@ -310,6 +313,7 @@
       <label>Calendar<select id="block-calendar"></select></label>
       <label>Task<select id="block-task"></select></label>
       <input id="block-title" maxlength="200" required type="text" placeholder="Activity name" aria-label="Activity name">
+      <div id="block-colour" class="event-colours" role="group" aria-label="Event colour"></div>
       <label>Start date<input type="date" id="block-start" min="0001-01-01" max="9999-12-31" required></label>
       <div class="clock-row">From <div><select id="from-hour" aria-label="Start hour"></select> : <select id="from-minute" aria-label="Start minute"></select></div></div>
       <div class="clock-row">To <div><select id="to-hour" aria-label="End hour"></select> : <select id="to-minute" aria-label="End minute"></select></div></div>

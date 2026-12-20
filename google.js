@@ -243,7 +243,9 @@ function googleDetail(event) {
     title:event.title, start:dayKey(start), end:dayKey(end),
     from:allDay ? "" : time(start), to:allDay ? "" : time(end)
   };
-  selectedEvent = {edit,allDay,fields,start,end,family:currentList==="family" ? familyId : null};
+  googleColour.reset(event);
+  eventField("colour").hidden = !edit;
+  selectedEvent = {edit,allDay,fields,start,end,colorId:googleColour.value,family:currentList==="family" ? familyId : null};
   eventField("name").textContent = edit ? "Edit Google event" : event.title;
   eventField("error").textContent = "";
   eventField("note").textContent = edit ?
@@ -309,7 +311,8 @@ async function changeGoogleEvent(remove) {
         return;
       }
     }
-    if (!event.title && !event.start) {
+    if (googleColour.value !== draft.colorId) event.colorId = googleColour.value || null;
+    if (!event.title && !event.start && event.colorId === undefined) {
       googleDialog.close();
       return;
     }
@@ -347,7 +350,7 @@ function googleRow(event) {
   button.className = event.allDay ? "all-day" : "block-row";
   button.textContent = event.title;
   button.title = "Google Calendar · " + event.title;
-  button.style.borderColor = event.colour || "var(--accent)";
+  button.style.borderColor = eventColour(event);
   button.onclick = () => googleDetail(event);
   return button;
 }
@@ -372,6 +375,7 @@ function prepareEventForm(editing) {
     if (eventForm !== form) return;
     blockField("save").disabled = blockCalendar.disabled = false;
     blockCalendar.options[0].text = "Tree Do only";
+    form.colour = destination?.colour;
     if (destination) {
       blockCalendar.add(new Option("Google · " + destination.name,destination.key));
       blockCalendar.value = destination.key;
@@ -390,6 +394,7 @@ function prepareEventForm(editing) {
 
 blockCalendar.onchange = () => {
   const google = Boolean(blockCalendar.value);
+  blockColour.setDefault(google ? eventForm.colour : undefined);
   document.getElementById("block-heading").textContent = google ? "New Google event" : "New time block";
   document.getElementById("block-save").textContent = google ? "Add event" : "Save";
   document.getElementById("series-note").textContent = google ?
@@ -406,7 +411,7 @@ async function submitEvent(value) {
   if (key === "pending") return;
   if (!key) return changeBlock(value);
   const event = {
-    title:value.title,date:firstOccurrence(value),from:value.from,to:value.to,
+    title:value.title,colorId:value.colorId,date:firstOccurrence(value),from:value.from,to:value.to,
     repeat:value.repeat,every:value.every,weekdays:value.weekdays,
     until:new Date(value.end + "T23:59:59").toISOString(),
     timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone

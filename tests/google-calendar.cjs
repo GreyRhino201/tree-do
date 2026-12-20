@@ -55,7 +55,7 @@ test("Family reads only its selected calendar and keeps private titles hidden",a
       assert.equal(JSON.parse(options.body).operation,"family");
       return {token:"secret",shared:{id:"home",name:"Shared",key:"dest"}};
     }
-    const event={start:{date:"2026-03-28"},end:{date:"2026-03-29"},summary:"Sensitive"};
+    const event={start:{date:"2026-03-28"},end:{date:"2026-03-29"},summary:"Sensitive",colorId:"11"};
     assert(url.includes("/home/"));
     return {items:[{...event,visibility:"private"},{...event,summary:"Shopping"}]};
   });
@@ -63,6 +63,8 @@ test("Family reads only its selected calendar and keeps private titles hidden",a
   const data=await reply.json();
   assert.deepEqual(data.destination,{name:"Shared",key:"dest"});
   assert.deepEqual(data.events.map(e=>e.title),["Busy","Shopping"]);
+  assert.equal(data.events[0].colorId,undefined);
+  assert.equal(data.events[1].colorId,"11");
   assert.doesNotMatch(JSON.stringify(data),/Sensitive|secret|test-access/);
 });
 
@@ -77,7 +79,7 @@ test("Google inserts use only server-selected calendars, handle midnight and ret
     writes.push({url,body:JSON.parse(options.body)});
     return {id:"ok"};
   });
-  const event={date:"2026-03-23",title:"Swimming",from:1435,to:1440,timeZone:"Europe/Amsterdam",
+  const event={date:"2026-03-23",title:"Swimming",colorId:"7",from:1435,to:1440,timeZone:"Europe/Amsterdam",
     repeat:"week",every:2,weekdays:[0,2],until:"2026-04-08T21:59:59Z",requestId:crypto.randomUUID(),
     attendees:[{email:"other@example.invalid"}]};
   const body={action:"create",key:"family-key",family:"family",id:"rogue",event};
@@ -90,6 +92,7 @@ test("Google inserts use only server-selected calendars, handle midnight and ret
   assert.match(writes[0].url,/home%40example.com\/events/);
   assert.match(writes[2].url,/private\/events/);
   assert.equal(writes[0].body.id,writes[1].body.id);
+  assert.equal(writes[0].body.colorId,"7");
   assert.equal(writes[0].body.attendees,undefined);
   assert.equal(writes[0].body.end.dateTime,"2026-03-24T00:00:00");
   assert.deepEqual(writes[0].body.recurrence,["RRULE:FREQ=WEEKLY;INTERVAL=2;WKST=MO;BYDAY=MO,WE;UNTIL=20260408T215959Z"]);
@@ -147,4 +150,19 @@ test("Family changes enforce ownership and reject private events, series masters
   delete event.extendedProperties;
   assert.match((await (await send(body)).json()).error,/changed/);
   assert.equal(writes,2);
+});
+
+test("Google colour patches preserve other fields, support reset and reject unknown IDs",async()=>{
+  const writes=[];
+  const send=handler((url,options)=>{
+    if (url.endsWith("/tree_do_google")) return {personal:{key:"mine",id:"a"},token:"secret"};
+    if (!options.method) return {id:"evt",etag:"v1",colorId:"1"};
+    writes.push(JSON.parse(options.body));
+    return {id:"evt"};
+  });
+  const patch=colorId=>send({action:"update",key:"mine",event:{id:"evt",etag:"v1",colorId}});
+  assert.equal((await patch("6")).status,200);
+  assert.equal((await patch(null)).status,200);
+  assert.equal((await patch("12")).status,400);
+  assert.deepEqual(writes,[{colorId:"6"},{colorId:null}]);
 });

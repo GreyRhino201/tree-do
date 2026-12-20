@@ -25,6 +25,61 @@ function weekday(key) {
   return (asDay(key).getDay() + 6) % 7;
 }
 
+// Keys match Google Calendar's standard event colour IDs. Empty inherits
+// the selected calendar colour (or the Tree Do theme for local blocks).
+const eventColours = new Map([
+  ["", ["Default", "var(--accent)"]],
+  ["1", ["Lavender", "#7986cb"]], ["2", ["Sage", "#33b679"]],
+  ["3", ["Grape", "#8e24aa"]], ["4", ["Flamingo", "#e67c73"]],
+  ["5", ["Banana", "#f6bf26"]], ["6", ["Tangerine", "#f4511e"]],
+  ["7", ["Peacock", "#039be5"]], ["8", ["Graphite", "#616161"]],
+  ["9", ["Blueberry", "#3f51b5"]], ["10", ["Basil", "#0b8043"]],
+  ["11", ["Tomato", "#d50000"]]
+]);
+
+function eventColour(item) {
+  return eventColours.get(item.colorId)?.[1] || item.colour || "var(--accent)";
+}
+
+function colourPicker(id) {
+  const host = document.getElementById(id);
+  const label = document.createElement("span");
+  label.textContent = "Colour";
+  const name = document.createElement("small");
+  label.append(name);
+  const options = document.createElement("div");
+  host.append(label,options);
+  let value;
+  function select(key) {
+    value = eventColours.has(key) ? key : "";
+    name.textContent = eventColours.get(value)[0];
+    for (const button of options.children) button.setAttribute("aria-pressed",String(button.value===value));
+  }
+  for (const [key,[title,colour]] of eventColours) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.value = key;
+    button.title = key ? title : "Calendar default";
+    button.setAttribute("aria-label",button.title);
+    button.style.setProperty("--swatch",colour);
+    button.onclick = () => select(key);
+    options.append(button);
+  }
+  return {
+    get value() { return value; },
+    setDefault(colour) {
+      options.firstChild.style.setProperty("--swatch",colour || "var(--accent)");
+    },
+    reset(item) {
+      select(item?.colorId);
+      this.setDefault(item?.colour);
+    }
+  };
+}
+
+const blockColour = colourPicker("block-colour");
+const googleColour = colourPicker("google-event-colour");
+
 function readBlocks(entries) {
   if (!Array.isArray(entries)) throw Error("Invalid calendar");
   const ids = new Set();
@@ -40,6 +95,7 @@ function readBlocks(entries) {
           weekdays.some(n => !Number.isInteger(n) || n < 0 || n > 6)))) throw Error("Invalid time block");
     ids.add(id);
     return { id, title, start, end, from, to, repeat, every,
+      colorId: eventColours.has(item.colorId) ? item.colorId : undefined,
       weekdays: repeat === "week" ? weekdays : [], taskId: taskId || undefined };
   });
 }
@@ -76,6 +132,7 @@ function blockRow(block, showRange) {
   button.className = "block-row";
   button.type = "button";
   button.textContent = blockName(block);
+  button.style.borderColor = eventColour(block);
   const meta = document.createElement("small");
   const parts = [clockTime(block.from) + "–" + clockTime(block.to)];
   if (showRange) {
@@ -345,10 +402,8 @@ function renderSchedule() {
       const { from, to, lane, lanes, block, task, external } = entry;
       const button = document.createElement("button");
       button.className = task ? "reminder-line" : "time-block";
-      if (external) {
-        button.classList.add("google-block");
-        button.style.borderColor = external.colour || "var(--accent)";
-      }
+      if (external) button.classList.add("google-block");
+      if (external || block) button.style.setProperty("--event-colour",eventColour(external || block));
       const title = block ? blockName(block) : (external || task).title;
       const time = external?.timeLabel || clockTime(from) + (task ? "" : "–" + clockTime(to));
       button.title = time + " " + title;
@@ -443,6 +498,7 @@ blockStart.onchange = () => {
 function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : selectedDay, minute = 540) {
   if (saving || loading || currentList === "day" || !board) return;
   editingBlock = block;
+  blockColour.reset(block);
   prepareEventForm(Boolean(block));
   blockField("heading").textContent = block ? "Edit time block" : blockCalendar.value ? "New Google event" : "New time block";
   blockField("delete").hidden = !block;
@@ -503,6 +559,7 @@ blockForm.onsubmit = event => {
   const value = {
     title: blockTask.value ? blockTask.selectedOptions[0].textContent : blockTitle.value.trim(),
     taskId: Number(blockTask.value) || undefined,
+    colorId: blockColour.value || undefined,
     from: startClock.value, to: endClock.value, start: blockStart.value,
     end: repeat ? blockEnd.value : blockStart.value, repeat,
     every: repeat ? Number(blockEvery.value) : 1,
