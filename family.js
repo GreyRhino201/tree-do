@@ -87,7 +87,7 @@ function clearList() {
 }
 
 function hasDraft() {
-  return taskHold || blockDialog.open || taskDialog.open || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
+  return taskHold || googleDialog.open || blockDialog.open || taskDialog.open || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
 }
 
 function actionButton(label, callback) {

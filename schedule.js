@@ -132,7 +132,7 @@ function upcomingEvent(item) {
   const from = minutes(start), to = minutes(end);
   const dates = shortDay.format(start) + (date === last ? "" : " – " + shortDay.format(end));
   const when = allDay ? dates + " · All day" : date === last ?
-    dates + " · " + clockTime(from) + "–" + clockTime(to) :
+    dates + " · " + googleTimeLabel(start,end,from,to) :
     shortDay.format(start) + " " + clockTime(from) + " – " + shortDay.format(end) + " " + clockTime(to);
   return { ...item, date, allDay, from, to, when, order:date + (allDay ? "" : clockTime(from)) };
 }
@@ -350,7 +350,7 @@ function renderSchedule() {
         button.style.borderColor = external.colour || "var(--accent)";
       }
       const title = block ? blockName(block) : (external || task).title;
-      const time = clockTime(from) + (task ? "" : "–" + clockTime(to));
+      const time = external?.timeLabel || clockTime(from) + (task ? "" : "–" + clockTime(to));
       button.title = time + " " + title;
       button.setAttribute("aria-label", button.title);
       button.textContent = task ? time + ' ' + title : title;

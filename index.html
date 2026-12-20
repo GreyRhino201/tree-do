@@ -268,7 +268,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.24</span>
+        <span class="app-version">v1.25</span>
       </footer>
     </section>
   </main>
@@ -285,9 +285,21 @@
     </header>
   </dialog>
   <dialog id="google-detail" aria-labelledby="google-event-name">
-    <h2 id="google-event-name"></h2>
-    <p></p>
-    <form method="dialog"><button>Close</button></form>
+    <h2 id="google-event-name" tabindex="-1" autofocus></h2>
+    <p id="google-event-note"></p>
+    <form id="google-editor">
+      <label>Title<input id="google-event-title" type="text" maxlength="200" required></label>
+      <label>Start date<input id="google-event-start" type="date" required></label>
+      <label>From<input id="google-event-from" type="time" required></label>
+      <label>End date<input id="google-event-end" type="date" required></label>
+      <label>To<input id="google-event-to" type="time" required></label>
+      <div id="google-event-error" role="alert"></div>
+      <footer>
+        <button id="google-event-delete" class="quiet-button" type="button">Delete</button>
+        <button id="google-event-cancel" class="quiet-button" type="button">Cancel</button>
+        <button id="google-event-save">Save</button>
+      </footer>
+    </form>
   </dialog>
   <dialog id="block-dialog" aria-labelledby="block-heading">
     <header>

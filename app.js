@@ -136,7 +136,7 @@ search.oninput = () => {
   if (scrolled) search.closest(".task-search").scrollIntoView({ block: "start" });
 };
 document.addEventListener("keydown", event => {
-  if (blockDialog.open || taskDialog.open || !document.querySelector("#settings-page").hidden) return;
+  if (googleDialog.open || blockDialog.open || taskDialog.open || !document.querySelector("#settings-page").hidden) return;
   if (!filters.hidden) return;
   if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
   if (event.key === "/" && !event.target.matches("input, textarea, [contenteditable]")) {
@@ -1247,7 +1247,7 @@ function renderCalendar() {
     const button = googleRow(event);
     button.className = "block-row";
     const meta = document.createElement("small");
-    meta.textContent = "Google Calendar · " + (event.allDay ? "All day" : clockTime(event.from) + "–" + clockTime(event.to));
+    meta.textContent = "Google Calendar · " + (event.allDay ? "All day" : event.timeLabel);
     button.append(meta);
     row.append(button);
     agenda.append(row);

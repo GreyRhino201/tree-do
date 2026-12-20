@@ -105,7 +105,7 @@ async function googleSettings(message) {
     const shared = result.owner ? picker("Family",result.shared) : null;
     const note = document.createElement("p");
     note.textContent = shared
-      ? "Everyone in your family can see event titles and add events to the Family calendar. Private Google events appear as Busy."
+      ? "Family members can see titles, add events and manage their own new Tree Do events. Only you can manage other visible events. Private events appear as Busy."
       : "Only the family owner can choose the Family calendar.";
     googleActions.append(note,googleButton("Save calendars",async () => {
       if (shared?.value && shared.value === personal.value &&
@@ -150,6 +150,29 @@ function reloadGoogle() {
   if (userId && board && !calendar.hidden) renderCalendar();
 }
 
+// A local clock can skip an hour or repeat it. Reject skipped times rather
+// than letting Date silently roll them forward. For edits prefer the original
+// UTC offset when it still maps to the requested wall time.
+function calendarInstant(day, time, original) {
+  const wall = day + "T" + time;
+  const local = new Date(wall);
+  const matches = d => dayKey(d) === day && clockTime(d.getHours()*60+d.getMinutes()) === time;
+  if (!matches(local)) throw Error(time + " doesn’t exist on this date in " +
+    Intl.DateTimeFormat().resolvedOptions().timeZone + ". Choose another time.");
+  if (original) {
+    if (matches(original)) return original;
+    const candidate = new Date(+local + (original.getTimezoneOffset()-local.getTimezoneOffset())*60000);
+    if (matches(candidate)) return candidate;
+  }
+  return local;
+}
+
+function googleTimeLabel(start, end, from, to) {
+  if (start.getTimezoneOffset() === end.getTimezoneOffset()) return clockTime(from)+"–"+clockTime(to);
+  const offset = d => "UTC" + (d.getTimezoneOffset() > 0 ? "-" : "+") + clockTime(Math.abs(d.getTimezoneOffset()));
+  return clockTime(from)+" "+offset(start)+" – "+clockTime(to)+" "+offset(end);
+}
+
 // Google all-day ends are exclusive civil dates. Timed events are instants:
 // split them at local midnight, including across daylight saving changes.
 function googleSegments(events, first, until) {
@@ -164,9 +187,12 @@ function googleSegments(events, first, until) {
     for (let key = begin < first ? first : begin; key <= last && key < until; key = shiftDate(key,1)) {
       const from = allDay || key !== begin ? 0 : start.getHours()*60+start.getMinutes();
       const finish = allDay || dayKey(end) !== key ? 1440 : end.getHours()*60+end.getMinutes();
-      const to = Math.max(from+1,finish);
+      // A repeated hour can make the end clock read earlier than the start.
+      const to = finish > from ? finish : Math.min(1440,from + Math.max(1,(end-start)/60000));
+      const timeLabel = !allDay && key === begin && key === last ?
+        googleTimeLabel(start,end,from,finish) : clockTime(from)+"–"+clockTime(to);
       if (!days.has(key)) days.set(key,[]);
-      days.get(key).push({from,to,allDay,colour:event.colour,
+      days.get(key).push({...event,from,to,allDay,timeLabel,
         title:(event.letter ? event.letter + " · " : "") + event.title});
     }
   }
@@ -177,7 +203,7 @@ function googleSegments(events, first, until) {
 function googleRange(first,until) {
   if (!userId || calendar.hidden || currentList === "day") return;
   const family = currentList === "family" ? familyId : null;
-  const key = [userId,family,first,until].join("/");
+  const key = [userId,family,first,until,Intl.DateTimeFormat().resolvedOptions().timeZone].join("/");
   if (googlePeriod?.key === key) return;
   resetGoogle();
   const period = googlePeriod = {key};
@@ -203,13 +229,119 @@ document.addEventListener("visibilitychange",()=>{
 
 function googleOn(key) { return googleDays.get(key) || []; }
 
+const googleDialog = document.getElementById("google-detail");
+const googleEditor = document.getElementById("google-editor");
+const eventField = name => document.getElementById("google-event-" + name);
+let selectedEvent;
+
 function googleDetail(event) {
-  const dialog = document.getElementById("google-detail");
-  dialog.querySelector("h2").textContent = event.title;
-  dialog.querySelector("p").textContent = "Google Calendar · " +
-    (event.when || (event.allDay ? "All day" : clockTime(event.from) + "–" + clockTime(event.to)));
-  dialog.showModal();
+  const {edit,allDay} = event;
+  const start = allDay ? asDay(event.start) : new Date(event.start);
+  const end = allDay ? asDay(shiftDate(event.end,-1)) : new Date(event.end);
+  const time = date => clockTime(date.getHours()*60+date.getMinutes());
+  const fields = {
+    title:event.title, start:dayKey(start), end:dayKey(end),
+    from:allDay ? "" : time(start), to:allDay ? "" : time(end)
+  };
+  selectedEvent = {edit,allDay,fields,start,end,family:currentList==="family" ? familyId : null};
+  eventField("name").textContent = edit ? "Edit Google event" : event.title;
+  eventField("error").textContent = "";
+  eventField("note").textContent = edit ?
+    (edit.recurring ? "Only this occurrence will change. " : "") +
+    (allDay ? "All day · Includes the end date." : "Times shown in " + Intl.DateTimeFormat().resolvedOptions().timeZone + ".") :
+    "Google Calendar · " + (event.when || shortDay.format(start) + " · " +
+      (allDay ? "All day" : time(start) + "–" + time(end))) + " · Read-only";
+  for (const [name,value] of Object.entries(fields)) {
+    const input = eventField(name);
+    input.value = edit ? value : "";
+    input.disabled = !edit || (allDay && input.type==="time");
+    input.closest("label").hidden = input.disabled;
+  }
+  eventField("save").hidden = eventField("delete").hidden = !edit;
+  eventField("cancel").textContent = edit ? "Cancel" : "Close";
+  googleDialog.showModal();
 }
+
+function refreshGoogleEvents() {
+  if (!calendar.hidden) reloadGoogle();
+  else if (upcoming) {
+    upcoming.controller.abort();
+    upcoming = {controller:new AbortController(),events:[],more:upcoming.more,message:"Loading calendar…"};
+    filterTasks();
+    loadUpcoming(upcoming);
+  }
+}
+
+async function changeGoogleEvent(remove) {
+  const draft = selectedEvent;
+  if (saving || !draft?.edit || !googleDialog.open) return;
+  const {edit,allDay,fields,family} = draft;
+  const error = eventField("error");
+  error.textContent = "";
+  const event = {id:edit.id,etag:edit.etag};
+  const value = name => eventField(name).value;
+  if (remove) {
+    const what = edit.recurring ? "this occurrence of " : "";
+    if (!confirm("Delete " + what + "“" + fields.title + "” from Google Calendar?")) return;
+  } else {
+    if (value("title") !== fields.title) {
+      event.title = value("title").trim();
+      if (!event.title) {
+        error.textContent = "Enter an event title.";
+        return;
+      }
+    }
+    if (["start","end","from","to"].some(name => value(name)!==fields[name])) {
+      if (allDay) {
+        event.start = value("start");
+        event.end = shiftDate(value("end"),1);
+      } else {
+        try {
+          event.start = calendarInstant(value("start"),value("from"),draft.start).toISOString();
+          event.end = calendarInstant(value("end"),value("to"),draft.end).toISOString();
+        } catch (e) {
+          error.textContent = e.message;
+          return;
+        }
+      }
+      if (event.end<=event.start) {
+        error.textContent = "Choose an end after the start.";
+        return;
+      }
+    }
+    if (!event.title && !event.start) {
+      googleDialog.close();
+      return;
+    }
+  }
+  saving = true;
+  googleEditor.inert = true;
+  try {
+    await googleRequest(remove ? "delete" : "update",{family,key:edit.key,event});
+    if (draft!==selectedEvent || !googleDialog.open) return;
+    googleDialog.close();
+    if (!remove && event.start && !calendar.hidden) selectedDay = value("start");
+    refreshGoogleEvents();
+  } catch (e) {
+    error.textContent = e.message || "Couldn’t change the Google event.";
+    refreshGoogleEvents();
+  } finally {
+    saving = false;
+    googleEditor.inert = false;
+  }
+}
+googleEditor.onsubmit = e => { e.preventDefault(); changeGoogleEvent(false); };
+eventField("delete").onclick = () => changeGoogleEvent(true);
+eventField("cancel").onclick = () => { if (!saving) googleDialog.close(); };
+googleDialog.oncancel = e => { if (saving) e.preventDefault(); };
+googleDialog.onclose = () => {
+  if (!googleDialog.open) {
+    selectedEvent = undefined;
+    googleEditor.reset();
+    eventField("name").textContent = eventField("note").textContent = "";
+  }
+};
+
 function googleRow(event) {
   const button = document.createElement("button");
   button.className = event.allDay ? "all-day" : "block-row";
@@ -279,6 +411,13 @@ async function submitEvent(value) {
     until:new Date(value.end + "T23:59:59").toISOString(),
     timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone
   };
+  try {
+    calendarInstant(event.date,clockTime(event.from));
+    if (event.to < 1440) calendarInstant(event.date,clockTime(event.to));
+  } catch (e) {
+    blockError.textContent = e.message;
+    return;
+  }
   const signature = JSON.stringify([key,event]);
   if (form.signature !== signature) {
     form.requestId = crypto.randomUUID();

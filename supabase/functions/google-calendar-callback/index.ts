@@ -19,8 +19,24 @@ const ready = client_id.endsWith(".apps.googleusercontent.com") && client_secret
 const json = (data: unknown, status = 200) => Response.json(data, { headers: cors, status });
 type Source = { token:string };
 type Calendar = { id: string; summary: string; summaryOverride?: string; backgroundColor?: string; primary?: boolean };
-type Stamp = { dateTime?: string; date?: string };
-type EventItem = { start: Stamp; end: Stamp; summary?: string; visibility?: string; transparency?: string; status: string };
+type Stamp = { dateTime?: string; date?: string; timeZone?:string };
+type EventItem = {
+  id:string; etag:string; start:Stamp; end:Stamp; summary?:string; visibility?:string;
+  status:string; eventType?:string; locked?:boolean; recurringEventId?:string;
+  recurrence?:string[]; extendedProperties?:{ private?:{ treeDoCreator?:string } };
+};
+type Rights = { family:boolean; owner:boolean; actor:string };
+const eventFields = "id,etag,start,end,status,visibility,summary,eventType,locked,recurringEventId,recurrence,extendedProperties";
+function hiddenEvent(event:EventItem, rights:Rights) {
+  return rights.family && ["private","confidential"].includes(event.visibility || "");
+}
+function editable(event:EventItem, rights:Rights) {
+  // Never accept a recurrence master ID, even from a hand-crafted request.
+  return Boolean(event.id && event.etag && !event.locked && !event.recurrence?.length &&
+    (!event.eventType || event.eventType==="default") && event.status!=="cancelled" &&
+    !hiddenEvent(event,rights) && (!rights.family || rights.owner ||
+      event.extendedProperties?.private?.treeDoCreator===rights.actor));
+}
 class PublicError extends Error {}
 
 async function api(url: string, init: RequestInit) {
@@ -66,17 +82,18 @@ type Target = { id:string; name:string; key:string; colour?:string };
 function eventURL(target:Target) {
   return "calendars/" + encodeURIComponent(target.id) + "/events";
 }
-async function sourceEvents(bearer:string, target:Target, timeMin:string, timeMax:string, family:boolean) {
+async function sourceEvents(bearer:string, target:Target, timeMin:string, timeMax:string, rights:Rights) {
   const events = await pages<EventItem>(bearer,eventURL(target),{
     timeMin,timeMax,singleEvents:"true",maxResults:"1000",
-    fields:"nextPageToken,items(start,end,status,visibility,summary)"
+    fields:"nextPageToken,items("+eventFields+")"
   });
   return events.flatMap(event => {
     if (event.status === "cancelled") return [];
-    const hide = family && ["private","confidential"].includes(event.visibility || "");
+    const hide = hiddenEvent(event,rights);
     return [{
       title:hide ? "Busy" : (event.summary || "Untitled event").slice(0,200),
       start:event.start.date || event.start.dateTime, end:event.end.date || event.end.dateTime,
+      edit:editable(event,rights) ? {id:event.id,etag:event.etag,key:target.key,recurring:Boolean(event.recurringEventId)} : undefined,
       colour:target.colour
     }];
   });
@@ -86,7 +103,7 @@ type Draft = {
   title:string; date:string; from:number; to:number; repeat:string; every:number;
   weekdays:number[]; until:string; timeZone:string; requestId:string;
 };
-async function insertEvent(bearer:string, target:Target, actor:string, draft:Draft) {
+async function insertEvent(bearer:string, target:Target, actor:string, draft:Draft, family:boolean) {
   // Construct a strict subset of the Google payload. A member cannot supply
   // attendees, a different calendar, conference links or arbitrary API options.
   const { title,date,from,to,repeat,every,weekdays,until,timeZone,requestId } = draft;
@@ -123,6 +140,7 @@ async function insertEvent(bearer:string, target:Target, actor:string, draft:Dra
   const response = await fetch(endpoint+"?fields=id", {
     method:"POST", headers, redirect:"error", signal:AbortSignal.timeout(12000),
     body:JSON.stringify({id,summary:title.trim(),start:stamp(from),end:stamp(to),
+      extendedProperties:family ? {private:{treeDoCreator:actor}} : undefined,
       recurrence:recurrence.length ? recurrence : undefined})
   });
   await response.body?.cancel();
@@ -131,6 +149,52 @@ async function insertEvent(bearer:string, target:Target, actor:string, draft:Dra
     if (existing.id===id && existing.status!=="cancelled") return;
   }
   if (!response.ok) throw new PublicError("Google couldn’t save this event. Check calendar access and try again.");
+}
+
+type Change = { id:string; etag:string; title?:string; start?:string; end?:string };
+function eventPatch(event:EventItem, change:Change) {
+  const patch:{summary?:string;start?:Stamp;end?:Stamp} = {};
+  if (change.title !== undefined) {
+    if (typeof change.title!=="string" || !change.title.trim() || change.title.length>200)
+      throw new PublicError("Enter a title of up to 200 characters.");
+    patch.summary = change.title.trim();
+  }
+  if (change.start !== undefined || change.end !== undefined) {
+    const {start,end} = change;
+    const allDay = Boolean(event.start.date);
+    const valid = (value:string) => {
+      if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return false;
+      const iso = new Date(value).toISOString();
+      return value === (allDay ? iso.slice(0,10) : iso);
+    };
+    if (!start || !end || !valid(start) || !valid(end) || start>=end)
+      throw new PublicError("Check the event dates and times.");
+    patch.start = allDay ? {date:start} : {dateTime:start,timeZone:event.start.timeZone};
+    patch.end = allDay ? {date:end} : {dateTime:end,timeZone:event.end.timeZone};
+  }
+  if (!Object.keys(patch).length) throw new PublicError("No changes to save.");
+  return patch;
+}
+
+async function changeEvent(bearer:string,target:Target,rights:Rights,change:Change,remove:boolean) {
+  if (typeof change.id!=="string" || !/^[a-zA-Z0-9_-]{1,1100}$/.test(change.id))
+    throw new PublicError("Invalid event.");
+  const url = "https://www.googleapis.com/calendar/v3/"+eventURL(target)+"/"+change.id;
+  const headers = {Authorization:"Bearer "+bearer};
+  const stale = "This event changed or was removed. Close it and reopen the latest version.";
+  const current = await fetch(url+"?fields="+eventFields,{headers,redirect:"error",signal:AbortSignal.timeout(8000)});
+  if (!current.ok) throw new PublicError(stale);
+  const event:EventItem = await current.json();
+  if (event.id!==change.id || !editable(event,rights)) throw new PublicError("This event is read-only.");
+  if (event.etag!==change.etag) throw new PublicError(stale);
+  const result = await fetch(url,{
+    method:remove ? "DELETE" : "PATCH", redirect:"error", signal:AbortSignal.timeout(10000),
+    headers:{...headers,"If-Match":event.etag,"Content-Type":"application/json"},
+    body:remove ? undefined : JSON.stringify(eventPatch(event,change))
+  });
+  await result.body?.cancel();
+  if ([404,410,412].includes(result.status)) throw new PublicError(stale);
+  if (!result.ok) throw new PublicError("Google couldn’t change this event. Check your calendar permissions.");
 }
 
 Deno.serve(async req => {
@@ -170,14 +234,23 @@ Deno.serve(async req => {
       await rpc(actor,"link",{token:result.refresh_token});
       return json({connected:true});
     }
-    if (["events","target","create"].includes(body.action)) {
+    if (["events","target","create","update","delete"].includes(body.action)) {
       const family = Boolean(body.family);
       const source = family ? await rpc(actor,"family",{family:body.family}) : await rpc(actor,"own");
       const target: Target = family ? source?.shared : source?.personal;
-      if (body.action === "create") {
+      // Resolve ownership from the verified account, never from client flags.
+      const rights = async ():Promise<Rights> => {
+        const own = family ? await rpc(actor,"own") : source;
+        return {actor,family,owner:Boolean(own?.owner && own.shared?.key===target.key)};
+      };
+      if (["create","update","delete"].includes(body.action)) {
         if (!target || target.key !== body.key) throw new PublicError("Calendar changed. Reopen this event before saving.");
         const bearer = await access(source);
-        await insertEvent(bearer,target,actor,body.event);
+        if (body.action!=="create") {
+          await changeEvent(bearer,target,await rights(),body.event,body.action==="delete");
+          return json({changed:true});
+        }
+        await insertEvent(bearer,target,actor,body.event,family);
         return json({created:true});
       }
       const destination = target ? {name:target.name,key:target.key} : null;
@@ -185,7 +258,7 @@ Deno.serve(async req => {
       const first = new Date(body.start), last = new Date(body.end);
       if (!(last > first && +last - +first <= 40 * 86400000)) return json({},400);
       try {
-        const events = await sourceEvents(await access(source),target,first.toISOString(),last.toISOString(),family);
+        const events = await sourceEvents(await access(source),target,first.toISOString(),last.toISOString(),await rights());
         return json({events,destination});
       } catch {
         return json({events:[],destination,partial:true});

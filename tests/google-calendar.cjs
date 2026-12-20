@@ -16,7 +16,8 @@ function handler(mock) {
   },async (url,options)=>{
     if (url.endsWith("/auth/v1/user")) return Response.json({id:"verified",email_confirmed_at:"2026-01-01"});
     if (url.endsWith("/token")) return Response.json({access_token:"test-access"});
-    return Response.json(await mock(url,options));
+    const result = await mock(url,options);
+    return result instanceof Response ? result : Response.json(result);
   });
   return async (body, signedIn=true) => serve(new Request("https://example.invalid",{
     method:"POST",headers:signedIn?{Authorization:"Bearer test"}:{},body:JSON.stringify(body)
@@ -50,6 +51,7 @@ test("Only the owner can choose the family destination",async()=>{
 test("Family reads only its selected calendar and keeps private titles hidden",async()=>{
   const send=handler((url,options)=>{
     if (url.endsWith("/tree_do_google")) {
+      if (JSON.parse(options.body).operation==="own") return null;
       assert.equal(JSON.parse(options.body).operation,"family");
       return {token:"secret",shared:{id:"home",name:"Shared",key:"dest"}};
     }
@@ -91,4 +93,58 @@ test("Google inserts use only server-selected calendars, handle midnight and ret
   assert.equal(writes[0].body.attendees,undefined);
   assert.equal(writes[0].body.end.dateTime,"2026-03-24T00:00:00");
   assert.deepEqual(writes[0].body.recurrence,["RRULE:FREQ=WEEKLY;INTERVAL=2;WKST=MO;BYDAY=MO,WE;UNTIL=20260408T215959Z"]);
+});
+
+test("Only the chosen Google event is patched, with a matching version and allowed fields",async()=>{
+  const writes=[];
+  const send=handler((url,options)=>{
+    if (url.endsWith("/tree_do_google")) return {personal:{key:"mine",id:"a@example.com"},token:"secret"};
+    assert.match(url,/a%40example.com\/events\/evt_20260601T100000Z/);
+    if (!options.method) return {id:"evt_20260601T100000Z",etag:'"1"',recurringEventId:"evt",
+      start:{dateTime:"2026-06-01T10:00:00Z"},end:{dateTime:"2026-06-01T11:00:00Z"}};
+    writes.push(options);
+    return new Response(null,{status:options.method==="DELETE"?204:200});
+  });
+  const event={id:"evt_20260601T100000Z",etag:'"1"',title:"Lunch",attendees:["ignore"],recurrence:["ignore"]};
+  const body={action:"update",key:"mine",event};
+  assert.equal((await send({...body,key:"changed"})).status,400);
+  assert.equal((await send({...body,event:{...event,etag:'"0"'}})).status,400);
+  assert.equal(writes.length,0);
+  assert.equal((await send(body)).status,200);
+  assert.equal(writes[0].method,"PATCH");
+  assert.deepEqual(JSON.parse(writes[0].body),{summary:"Lunch"});
+  assert.equal(writes[0].headers["If-Match"],'"1"');
+  assert.equal((await send({...body,action:"delete"})).status,200);
+  assert.equal(writes[1].method,"DELETE");
+  assert.equal(writes[1].body,undefined);
+});
+
+test("Family changes enforce ownership and reject private events, series masters and concurrent writes",async()=>{
+  let event={id:"evt",etag:"version",start:{date:"2026-05-01"},end:{date:"2026-05-02"}};
+  let owner=false,writes=0;
+  const send=handler((url,options)=>{
+    if (url.endsWith("/tree_do_google")) {
+      const shared={key:"shared",id:"calendar"};
+      return JSON.parse(options.body).operation==="own" ? {owner,shared} : {token:"secret",shared};
+    }
+    if (!options.method) return event;
+    writes++;
+    return new Response(null,{status:412});
+  });
+  const body={action:"delete",family:"home",key:"shared",owner:true,event:{id:"evt",etag:"version"}};
+  assert.equal((await send(body)).status,400);
+  event.extendedProperties={private:{treeDoCreator:"verified"}};
+  assert.match((await (await send(body)).json()).error,/changed/);
+  assert.equal(writes,1);
+  owner=true;
+  event.visibility="private";
+  assert.equal((await send(body)).status,400);
+  event.visibility="default";
+  event.recurrence=["RRULE:FREQ=DAILY"];
+  assert.equal((await send(body)).status,400);
+  assert.equal(writes,1);
+  delete event.recurrence;
+  delete event.extendedProperties;
+  assert.match((await (await send(body)).json()).error,/changed/);
+  assert.equal(writes,2);
 });

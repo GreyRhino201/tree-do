@@ -721,7 +721,7 @@ test("Calendar only loads Google events on expansion, searches loaded items and 
   const requests = [];
   const tomorrow = new Date();
   tomorrow.setDate(tomorrow.getDate()+1);
-  const date = tomorrow.toISOString().slice(0,10);
+  const date = [tomorrow.getFullYear(), String(tomorrow.getMonth()+1).padStart(2,"0"), String(tomorrow.getDate()).padStart(2,"0")].join("-");
   server.google = args => {
     requests.push(args);
     const title = args.family ? "Family" : "Personal";
@@ -782,4 +782,115 @@ test("Closing Calendar aborts an in-flight load and ignores a late response",asy
   await new Promise(resolve=>setTimeout(resolve,10));
   assert.equal(a("#block-list").childElementCount,0);
   assert.equal(a("#blocks-fold").getAttribute("aria-expanded"),"false");
+});
+
+test("Google list edits use inclusive all-day dates, confirm deletion and refresh only the open list",async t=>{
+  const server=shared(), changes=[];
+  const item={start:"2099-01-01",end:"2099-01-04",title:"Holiday",edit:{key:"home",etag:"A",id:"event"}};
+  server.google=args=>{
+    if (args.action==="events") return {destination:{key:"home"},events:changes.length<2?[item]:[]};
+    if (args.action==="target") return {destination:null};
+    changes.push(args);
+    return {changed:true};
+  };
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  a("#blocks-fold").click();
+  await until(()=>a(".google-event"));
+  a(".google-event").click();
+  assert.equal(a("#google-event-end").value,"2099-01-03");
+  assert.equal(a("#google-event-from").disabled,true);
+  a("#google-event-end").value="2099-01-05";
+  a("#google-editor").requestSubmit();
+  await until(()=>!a("#google-detail").open && a(".google-event"));
+  assert.equal(changes[0].event.end,"2099-01-06");
+  assert.equal(changes[0].action,"update");
+  assert.equal(changes[0].family,"shared");
+  a(".google-event").click();
+  win.confirm=()=>false;
+  a("#google-event-delete").click();
+  assert.equal(changes.length,1);
+  win.confirm=()=>true;
+  a("#google-event-delete").click();
+  await until(()=>!a("#google-detail").open && !a(".google-event"));
+  assert.equal(changes[1].action,"delete");
+  assert.equal(server.writes,0);
+});
+
+test("Google editor uses full overnight times from the grid and hides controls for read-only rows",async t=>{
+  const a=await client(t,"a",shared());
+  const win=a("#calendar").ownerDocument.defaultView;
+  const days=win.googleSegments([{title:"Night",start:"2027-01-01T23:45:00",end:"2027-01-02T03:30:00",
+    edit:{id:"night",key:"key",etag:"etag",recurring:true}}],"2027-01-02","2027-01-03");
+  win.googleDetail(days.get("2027-01-02")[0]);
+  assert.equal(a("#google-event-start").value,"2027-01-01");
+  assert.equal(a("#google-event-from").value,"23:45");
+  assert.equal(a("#google-event-to").value,"03:30");
+  assert.match(a("#google-event-note").textContent,/occurrence/);
+  a("#google-event-cancel").click();
+  win.googleDetail({title:"Busy",allDay:true,start:"2027-01-01",end:"2027-01-02"});
+  assert.ok(a("#google-event-save").hidden && a("#google-event-delete").hidden);
+});
+
+test("Google timed events use device time, all-day dates stay fixed across zones",async t=>{
+  const a=await client(t,"a",shared());
+  const win=a("#calendar").ownerDocument.defaultView;
+  const previous=process.env.TZ;
+  try {
+    for (const [zone,key,minute] of [
+      ["UTC","2026-03-29",5],
+      ["Europe/Amsterdam","2026-03-29",65],
+      ["America/New_York","2026-03-28",1205],
+      ["Asia/Kathmandu","2026-03-29",350],
+      ["Pacific/Auckland","2026-03-29",785],
+      ["Pacific/Kiritimati","2026-03-29",845]
+    ]) {
+      process.env.TZ=zone;
+      const days=win.googleSegments([
+        {title:"Call",start:"2026-03-29T00:05:00Z",end:"2026-03-29T00:45:00Z"},
+        {title:"Holiday",start:"2026-03-29",end:"2026-03-30"}
+      ],"2026-03-28","2026-03-31");
+      const call=days.get(key).find(e=>e.title==="Call");
+      assert.equal(call.from,minute,zone);
+      assert.ok(days.get("2026-03-29").some(e=>e.allDay),zone);
+      assert.equal(days.has("2026-03-30"),false);
+      const time=String(Math.floor(minute/60)).padStart(2,"0")+":"+String(minute%60).padStart(2,"0");
+      assert.equal(win.calendarInstant(key,time).toISOString(),"2026-03-29T00:05:00.000Z",zone);
+    }
+  } finally {
+    if (previous===undefined) delete process.env.TZ;
+    else process.env.TZ=previous;
+  }
+});
+
+test("Amsterdam edits reject skipped times and preserve the second autumn hour",async t=>{
+  const previous=process.env.TZ;
+  process.env.TZ="Europe/Amsterdam";
+  t.after(()=>{ if (previous===undefined) delete process.env.TZ; else process.env.TZ=previous; });
+  const server=shared(), changes=[];
+  server.google=args=>{
+    if(args.action==="update") changes.push(args.event);
+    return {};
+  };
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  const edit={key:"home",id:"night",etag:"tag"};
+  win.googleDetail({title:"Night",edit,start:"2026-03-29T00:30:00Z",end:"2026-03-29T02:00:00Z"});
+  a("#google-event-from").value="02:30";
+  a("#google-editor").requestSubmit();
+  assert.match(a("#google-event-error").textContent,/doesn’t exist/);
+  assert.equal(changes.length,0);
+  a("#google-event-cancel").click();
+  win.googleDetail({title:"Night",edit,start:"2026-10-25T01:30:25Z",end:"2026-10-25T02:00:00Z"});
+  a("#google-event-to").value="03:30";
+  a("#google-editor").requestSubmit();
+  await until(()=>changes.length);
+  assert.equal(changes[0].start,"2026-10-25T01:30:25.000Z");
+  assert.equal(changes[0].end,"2026-10-25T02:30:00.000Z");
+  const original=new Date("2026-10-25T01:30:00Z");
+  assert.equal(win.calendarInstant("2026-10-25","02:40",original).toISOString(),"2026-10-25T01:40:00.000Z");
+  const overlap=win.googleSegments([{title:"Night",start:"2026-10-25T00:50:00Z",end:"2026-10-25T01:10:00Z"}],
+    "2026-10-25","2026-10-26").get("2026-10-25")[0];
+  assert.equal(overlap.to-overlap.from,20);
+  assert.equal(overlap.timeLabel,"02:50 UTC+02:00 – 02:10 UTC+01:00");
 });

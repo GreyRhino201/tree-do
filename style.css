@@ -751,19 +751,19 @@ main { position: relative; }
 }
 .time-block small { font-size: .68rem; }
 .schedule-help, #series-note { font-size: .8rem; color: var(--secondary); }
-#block-heading:focus { outline: none; }
-#block-form { display: grid; grid-template-columns: minmax(0,1fr); gap: .55rem; padding-bottom: .8rem; }
-#block-form label, .clock-row { display: grid; grid-template-columns: 5.4rem minmax(0,1fr); align-items: center; font-size: .88rem; }
-#block-form input, #block-form select {
+:is(#block-heading, #google-event-name):focus { outline: none; }
+:is(#block-form, #google-editor) { display: grid; grid-template-columns: minmax(0,1fr); gap: .55rem; padding-bottom: .8rem; }
+:is(#block-form, #google-editor) label, .clock-row { display: grid; grid-template-columns: 5.4rem minmax(0,1fr); align-items: center; font-size: .88rem; }
+:is(#block-form, #google-editor) input, :is(#block-form, #google-editor) select {
   min-width: 0; width: 100%; border: 1px solid var(--rule); padding: .4rem;
   font: inherit; font-size: 1rem; min-height: 40px; border-radius: .5rem;
 }
 .clock-row div { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .4rem; }
-#block-form #block-every { width: 5rem; }
-#block-error, #block-delete { color: var(--error); }
-#block-error:empty { display: none; }
-#block-form footer { display: flex; justify-content: flex-end; gap: .4rem; }
-#block-delete { margin-right: auto; }
+:is(#block-form, #google-editor) #block-every { width: 5rem; }
+:is(#block-error, #google-event-error), :is(#block-delete, #google-event-delete) { color: var(--error); }
+:is(#block-error, #google-event-error):empty { display: none; }
+:is(#block-form, #google-editor) footer { display: flex; justify-content: flex-end; gap: .4rem; }
+:is(#block-delete, #google-event-delete) { margin-right: auto; }
 @media (hover: hover) {
   .block-row:hover, #schedule-head button:hover, .schedule-column button:hover { filter: brightness(.92); }
 }
@@ -780,7 +780,7 @@ main { position: relative; }
 #google-message:not(:empty) { margin: .45rem 0; overflow-wrap: anywhere; }
 #google-message, #google-detail p { color: var(--secondary); font-size: .85rem; }
 #google-detail { padding: 1rem; overflow-wrap: anywhere; }
-#google-detail form { text-align: right; }
-.google-block { background: var(--wash); border-left-style: dashed; }
+#google-event-note { margin: .55rem 0 .85rem; }
+#google-editor { padding-bottom: 0; }
+.google-block { background: var(--wash); border-left-style: solid; }
 #block-list .calendar-note { font-size: .79rem; color: var(--secondary); margin: .25rem .25rem .45rem; }
-#block-list .google-event { border-left-style: dashed; }
