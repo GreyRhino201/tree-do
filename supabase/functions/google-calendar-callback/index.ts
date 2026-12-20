@@ -128,29 +128,33 @@ function extras(input:Extras) {
 
 type Draft = Extras & {
   colorId?:string;
-  title:string; date:string; from:number; to:number; repeat:string; every:number;
+  title:string; date:string; lastDate?:string; allDay?:boolean; from:number; to:number; repeat:string; every:number;
   weekdays:number[]; until:string; timeZone:string; requestId:string;
 };
 async function insertEvent(bearer:string, target:Target, actor:string, draft:Draft, family:boolean) {
   // Construct a strict subset of the Google payload. A member cannot supply
   // attendees, a different calendar, conference links or arbitrary API options.
-  const { title,date,from,to,repeat,every,weekdays,until,timeZone,requestId } = draft;
+  const { title,date,lastDate=date,allDay=false,from,to,repeat,every,weekdays,until,timeZone,requestId } = draft;
   const frequencies = new Map([["day","DAILY"],["week","WEEKLY"],["month","MONTHLY"],["year","YEARLY"]]);
   if (typeof title!=="string" || !title.trim() || title.length>200 ||
     !/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isInteger(from) || !Number.isInteger(to) ||
-    from<0 || to>1440 || from>=to || from%5 || to%5 || typeof timeZone!=="string" ||
+    typeof allDay!=="boolean" || typeof lastDate!=="string" || !/^\d{4}-\d\d-\d\d$/.test(lastDate) || lastDate<date ||
+    from<0 || from>=1440 || to<0 || to>1440 || (lastDate===date && from>=to) || from%5 || to%5 || typeof timeZone!=="string" ||
     !/^[a-f0-9-]{36}$/.test(requestId)) throw new PublicError("Check your event title and time.");
   const day = new Date(date+"T00:00:00Z");
-  if (day.toISOString().slice(0,10)!==date) throw new PublicError("Invalid date.");
+  const last = new Date(lastDate+"T00:00:00Z");
+  if (day.toISOString().slice(0,10)!==date || last.toISOString().slice(0,10)!==lastDate)
+    throw new PublicError("Invalid date.");
   new Intl.DateTimeFormat("en",{timeZone});
-  const stamp = (minutes:number) => ({
-    dateTime:new Date(+day + minutes*60000).toISOString().slice(0,19), timeZone
+  const stamp = (base:Date,minutes:number) => ({
+    dateTime:new Date(+base + minutes*60000).toISOString().slice(0,19), timeZone
   });
   const recurrence:string[] = [];
   if (repeat) {
     const end = new Date(until);
     if (!frequencies.has(repeat) || !Number.isInteger(every) || every<1 || every>365 ||
-        !(+end > +day)) throw new PublicError("Check the repeat interval and end date.");
+        (allDay ? !(+end>=+day && end.toISOString().slice(0,10)===until) : !(+end > +day)))
+      throw new PublicError("Check the repeat interval and end date.");
     let rule = "RRULE:FREQ="+frequencies.get(repeat)+";INTERVAL="+every;
     if (repeat==="week") {
       const labels = ["MO","TU","WE","TH","FR","SA","SU"];
@@ -158,7 +162,8 @@ async function insertEvent(bearer:string, target:Target, actor:string, draft:Dra
         weekdays.some(n=>!Number.isInteger(n) || !labels[n])) throw new PublicError("Choose valid weekdays.");
       rule+=";WKST=MO;BYDAY="+weekdays.map(n=>labels[n]).join(",");
     }
-    recurrence.push(rule+";UNTIL="+end.toISOString().replaceAll("-","").replaceAll(":","").replace(".000",""));
+    recurrence.push(rule+";UNTIL="+(allDay ? until.replaceAll("-","") :
+      end.toISOString().replaceAll("-","").replaceAll(":","").replace(".000","")));
   }
   // An ambiguous network failure can be retried without inserting a duplicate.
   const bytes = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(actor+target.key+requestId));
@@ -167,7 +172,9 @@ async function insertEvent(bearer:string, target:Target, actor:string, draft:Dra
   const headers = {Authorization:"Bearer "+bearer,"Content-Type":"application/json"};
   const response = await fetch(endpoint+"?fields=id", {
     method:"POST", headers, redirect:"error", signal:AbortSignal.timeout(12000),
-    body:JSON.stringify({id,...extras(draft),summary:title.trim(),start:stamp(from),end:stamp(to),
+    body:JSON.stringify({id,...extras(draft),summary:title.trim(),
+      start:allDay ? {date} : stamp(day,from),
+      end:allDay ? {date:new Date(+last+86400000).toISOString().slice(0,10)} : stamp(last,to),
       colorId:draft.colorId === undefined ? undefined : eventColor(draft.colorId),
       extendedProperties:family ? {private:{treeDoCreator:actor}} : undefined,
       recurrence:recurrence.length ? recurrence : undefined})
@@ -180,14 +187,18 @@ async function insertEvent(bearer:string, target:Target, actor:string, draft:Dra
   if (!response.ok) throw new PublicError("Google couldn’t save this event. Check calendar access and try again.");
 }
 
-type Change = Extras & { zone?:string; scope?:"one"|"future"|"all"; seriesTag?:string; rule?:string|null; colorId?:string|null; id:string; etag:string; title?:string; start?:string; end?:string };
+type Change = Extras & { allDay?:boolean; zone?:string; scope?:"one"|"future"|"all"; seriesTag?:string; rule?:string|null; colorId?:string|null; id:string; etag:string; title?:string; start?:string; end?:string };
 function eventPatch(event:EventItem, change:Change) {
   const patch:Extras & {summary?:string;start?:Stamp;end?:Stamp;colorId?:string|null;recurrence?:string[]} = extras(change);
+  const wasAllDay = Boolean(event.start?.date);
+  const allDay = change.allDay ?? wasAllDay;
+  if (typeof allDay!=="boolean" || (allDay!==wasAllDay && (!change.start || !change.end)))
+    throw new PublicError("Set the start and end for this event.");
   if (change.rule !== undefined) {
     if (change.rule === null) patch.recurrence = [];
     else {
       const match = /^RRULE:FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY);INTERVAL=([1-9]\d{0,2})(?:;BYDAY=(?:MO|TU|WE|TH|FR|SA|SU)(?:,(?:MO|TU|WE|TH|FR|SA|SU)){0,6})?(?:;UNTIL=(\d{8}(?:T\d{6}Z)?))?$/.exec(change.rule);
-      if (!match || Number(match[2])>365 || (match[3] && Boolean(event.start.date)!==(match[3].length===8)))
+      if (!match || Number(match[2])>365 || (match[3] && allDay!==(match[3].length===8)))
         throw new PublicError("Check the repeat pattern and end date.");
       patch.recurrence = [change.rule];
     }
@@ -201,7 +212,6 @@ function eventPatch(event:EventItem, change:Change) {
   }
   if (change.start !== undefined || change.end !== undefined) {
     const {start,end} = change;
-    const allDay = Boolean(event.start.date);
     const valid = (value:string) => {
       if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return false;
       const iso = new Date(value).toISOString();
@@ -212,7 +222,7 @@ function eventPatch(event:EventItem, change:Change) {
     patch.start = allDay ? {date:start} : {dateTime:start,timeZone:event.start.timeZone};
     patch.end = allDay ? {date:end} : {dateTime:end,timeZone:event.end.timeZone};
   }
-  if (change.rule && !event.start.date && !event.start.timeZone) {
+  if (!allDay && (change.rule || wasAllDay) && !event.start.timeZone) {
     if (!change.zone) throw new PublicError("Recurring events need a calendar time zone.");
     new Intl.DateTimeFormat("en",{timeZone:change.zone});
     patch.start={...(patch.start || event.start),timeZone:change.zone};

@@ -1211,7 +1211,7 @@ const days = document.querySelector("#days");
 let selectedDay = dayKey(new Date());
 
 function showCalendar(open, mode = false) {
-  setScheduleMode(open && mode && currentList !== "day");
+  setScheduleMode(open && currentList !== "day" && mode);
   closeOpenRow?.();
   calendar.hidden = !open;
   configureFilters();

@@ -1128,3 +1128,146 @@ test("event clocks share options, retain off-grid minutes and save midnight on t
   select(a,"#google-event-from-hour","12");
   assert.equal(a("#google-event-to-hour").value,"13");
 });
+
+test("repeating all-day blocks span the last start date and edits use the original occurrence",async t=>{
+  const server=shared();
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  a("#open-schedule").click();
+  win.selectDay("2027-03-26");
+  a("#new-task").click();
+  a("#block-title").value="Weekend";
+  a("#block-all-day").click();
+  assert.ok(a("#from").hidden && a("#to").hidden);
+  a("#block-finish").value="2027-03-28";
+  select(a,"#block-repeat","week");
+  a("#block-end").value="2027-04-02";
+  a("#block-form").requestSubmit();
+  await until(()=>!a("#block-dialog").open);
+  assert.equal(server.data.board.blocks[0].spanDays,2);
+  for(const date of ["2027-03-26","2027-03-27","2027-03-28","2027-04-02","2027-04-03","2027-04-04"]){
+    win.selectDay(date);
+    assert.equal(a("#schedule-head .all-day").textContent,"Weekend");
+    assert.equal(a(".time-block"),null);
+  }
+  win.selectDay("2027-04-05");
+  assert.equal(a("#schedule-head .all-day"),null);
+  win.selectDay("2027-04-03");
+  a("#schedule-head .all-day").click();
+  assert.equal(a("#block-start").value,"2027-04-02");
+  assert.equal(a("#block-finish").value,"2027-04-04");
+  a("#block-title").value="Trip";
+  a("#block-form").requestSubmit();
+  await until(()=>!a("#block-dialog").open);
+  assert.equal(server.data.board.blocks[0].except[0],"2027-04-02");
+  assert.equal(a("#schedule-head .all-day").textContent,"Trip");
+  a("#month-mode").click();
+  win.selectDay("2027-03-28");
+  assert.match(a("#agenda .block-row").textContent,/Weekend.*All day/);
+  win.selectDay("2027-04-04");
+  a("#agenda .block-row").click();
+  assert.equal(a("#block-start").value,"2027-04-02");
+  assert.equal(a("#block-all-day").checked,true);
+});
+
+test("overnight blocks clip to day boundaries without a phantom midnight entry",async t=>{
+  const server=shared();
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  a("#open-schedule").click();
+  win.selectDay("2027-03-27");
+  a("#new-task").click();
+  a("#block-title").value="Night";
+  a("#block-finish").value="2027-03-29";
+  select(a,"#from-hour","22");
+  select(a,"#to-hour","2");
+  a("#block-form").requestSubmit();
+  await until(()=>!a("#block-dialog").open);
+  const hours=day=>win.blocksOn(day).map(b=>b.from+"-"+b.to).join();
+  assert.equal(hours("2027-03-27"),"1320-1440");
+  assert.equal(hours("2027-03-28"),"0-1440");
+  assert.equal(hours("2027-03-29"),"0-120");
+  win.selectDay("2027-03-28");
+  a(".time-block").click();
+  assert.equal(a("#block-start").value,"2027-03-27");
+  assert.equal(a("#block-finish").value,"2027-03-29");
+  select(a,"#to-hour","0");
+  a("#block-form").requestSubmit();
+  await until(()=>!a("#block-dialog").open);
+  assert.equal(hours("2027-03-29"),"");
+});
+
+test("Google all-day creation and timed conversion preserve the selected calendar days",async t=>{
+  const server=shared(), changes=[];
+  server.google=args=>{
+    if(["create","update"].includes(args.action)) changes.push(args.event);
+    return {destination:{key:"mine",name:"Shared"},events:[]};
+  };
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  a("#open-schedule").click();
+  win.selectDay("2027-03-27");
+  a("#new-task").click();
+  await until(()=>a("#block-calendar").value==="mine");
+  a("#block-title").value="Holiday";
+  a("#block-all-day").click();
+  a("#block-finish").value="2027-03-29";
+  a("#block-form").requestSubmit();
+  await until(()=>!a("#block-dialog").open);
+  assert.equal(changes[0].allDay,true);
+  assert.equal(changes[0].lastDate,"2027-03-29");
+  const edit={key:"mine",id:"event",etag:"etag"};
+  win.googleDetail({title:"Holiday",edit,allDay:true,start:"2027-03-27",end:"2027-03-30"});
+  a("#google-event-all-day").click();
+  assert.equal(a("#google-event-from").hidden,false);
+  a("#google-editor").requestSubmit();
+  await until(()=>!a("#google-detail").open);
+  assert.equal(changes[1].allDay,false);
+  assert.equal(changes[1].end,new Date("2027-03-29T10:00:00").toISOString());
+  win.googleDetail({title:"Holiday",edit,start:"2027-03-27T09:00:00",end:"2027-03-29T10:00:00"});
+  a("#google-event-all-day").click();
+  a("#google-editor").requestSubmit();
+  await until(()=>!a("#google-detail").open);
+  assert.equal(changes[2].allDay,true);
+  assert.equal(changes[2].end,"2027-03-30");
+});
+
+test("colour columns group local and Google events and keep unmatched reminders",async t=>{
+  const server=shared(), day="2027-03-26";
+  server.data.board.blocks=[{id:1,title:"Blue",start:day,end:day,repeat:"",every:1,weekdays:[],from:540,to:600,colorId:"9"}];
+  server.data.board.tasks=[{id:1,title:"Task",dueBy:day,remind:"09:00",done:false}];
+  server.google=()=>({destination:{key:"mine"},events:[
+    {title:"Green",start:day+"T09:00:00",end:day+"T10:00:00",colorId:"10"},
+    {title:"Holiday",start:day,end:"2027-03-27",colorId:"2"}
+  ]});
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  assert.ok(a("#colour-mode").hidden);
+  a("#settings-toggle").click();
+  a("#columns-toggle").click();
+  function add(name,...keys) {
+    a("#add-column").click();
+    const row=a("#column-options section:last-child");
+    row.querySelector("input").value=name;
+    row.querySelector("input").dispatchEvent(new win.Event("input"));
+    for (const id of keys) row.querySelector('button[value="'+id+'"]').click();
+  }
+  add("Blue","9","2");
+  add("Green","10","2");
+  win.loadCalendarColumns();
+  assert.equal(a('#column-options section button[value="2"]').getAttribute("aria-pressed"),"false");
+  a("#family-list").click();
+  a("#open-schedule").click();
+  win.selectDay(day);
+  a("#colour-mode").click();
+  await until(()=>a(".google-block"));
+  assert.match(a('.schedule-column[aria-label="Blue"]').textContent,/Blue/);
+  assert.match(a('.schedule-column[aria-label="Green"]').textContent,/Green/);
+  assert.match(a('#schedule-head .colour-heading').parentElement.nextElementSibling.textContent,/Holiday/);
+  assert.ok(a('.schedule-column[aria-label="Other"] .reminder-line'));
+  a(".colour-heading").click();
+  assert.equal(a('#block-colour button[aria-pressed=true]').value,"9");
+  a("#block-dialog").close();
+  a("#schedule-mode").click();
+  assert.equal(a(".colour-heading"),null);
+});

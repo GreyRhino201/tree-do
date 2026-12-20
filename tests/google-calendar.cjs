@@ -223,3 +223,42 @@ test("timed future split uses the original occurrence and retains the series zon
   assert.deepEqual(writes[0].recurrence,["RRULE:FREQ=WEEKLY;COUNT=2"]);
   assert.deepEqual(writes[1].recurrence,["RRULE:FREQ=WEEKLY;UNTIL=20270328T065959Z"]);
 });
+
+test("Google inserts use exclusive all-day ends, civil repeat limits and zoned multi-day times",async()=>{
+  const writes=[];
+  const send=handler((url,options)=>{
+    if(url.endsWith("/tree_do_google"))return {personal:{key:"mine",id:"cal"},token:"secret"};
+    writes.push(JSON.parse(options.body));
+    return {id:"ok"};
+  });
+  const event={title:"Holiday",allDay:true,date:"2027-03-27",lastDate:"2027-03-29",from:0,to:1440,
+    timeZone:"Europe/Amsterdam",repeat:"week",every:1,weekdays:[5],until:"2027-04-03",requestId:crypto.randomUUID()};
+  const create=e=>send({action:"create",key:"mine",event:e});
+  assert.equal((await create(event)).status,200);
+  assert.deepEqual(writes[0].start,{date:"2027-03-27"});
+  assert.deepEqual(writes[0].end,{date:"2027-03-30"});
+  assert.match(writes[0].recurrence[0],/UNTIL=20270403$/);
+  assert.equal((await create({...event,lastDate:event.date})).status,200);
+  assert.equal(writes[1].end.date,"2027-03-28");
+  assert.equal((await create({...event,allDay:false,repeat:"",from:1320,to:60})).status,200);
+  assert.deepEqual(writes[2].end,{dateTime:"2027-03-29T01:00:00",timeZone:event.timeZone});
+  assert.equal((await create({...event,lastDate:"2027-03-25"})).status,400);
+});
+
+test("Google edits switch between date-only and timed ranges without changing unrelated fields",async()=>{
+  let original={start:{dateTime:"2027-03-26T14:00:00Z"},end:{dateTime:"2027-03-26T15:00:00Z"}};
+  const writes=[];
+  const send=handler((url,options)=>{
+    if(url.endsWith("/tree_do_google"))return {personal:{key:"mine",id:"cal"},token:"secret"};
+    if(!options.method)return {id:"evt",etag:"tag",...original};
+    writes.push(JSON.parse(options.body));
+    return {id:"evt"};
+  });
+  const patch=change=>send({action:"update",key:"mine",event:{id:"evt",etag:"tag",...change}});
+  assert.equal((await patch({allDay:true,start:"2027-03-26",end:"2027-03-29"})).status,200);
+  assert.deepEqual(writes[0],{start:{date:"2027-03-26"},end:{date:"2027-03-29"}});
+  original=writes[0];
+  const zone="Europe/Amsterdam",start="2027-03-26T14:00:00.000Z",end="2027-03-28T15:00:00.000Z";
+  assert.equal((await patch({allDay:false,start,end,zone})).status,200);
+  assert.deepEqual(writes[1],{start:{dateTime:start,timeZone:zone},end:{dateTime:end,timeZone:zone}});
+});

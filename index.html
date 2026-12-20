@@ -135,6 +135,7 @@
         <div id="calendar-modes" hidden>
           <button type="button" id="month-mode" aria-pressed="true">Month</button>
           <button type="button" id="schedule-mode" aria-pressed="false">Week</button>
+          <button type="button" id="colour-mode" aria-pressed="false" hidden>Categories</button>
         </div>
         <section id="schedule" aria-label="Schedule" hidden>
           <div class="month-nav">
@@ -278,6 +279,16 @@
               <button type="button" id="push-test" hidden>Test</button></div>
           </form>
         </section>
+        <button class="settings-toggle" id="columns-toggle" type="button" aria-expanded="false" aria-controls="columns-panel">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m6-16v16"/></svg>Calendar categories
+        </button>
+        <section id="columns-panel" hidden>
+          <p>Group colours into columns for a single day. Choose <strong>Categories</strong> in Personal or Family to see them.</p>
+          <div id="column-options"></div>
+          <button id="add-column" type="button" class="quiet-button">+ Add column</button>
+          <p id="column-note">Picking a colour moves it to that column. Unassigned colours appear under Other. Saved on this device.</p>
+          <p id="column-error" role="alert" hidden></p>
+        </section>
         <button class="settings-toggle" id="google-toggle" type="button" aria-expanded="false" aria-controls="google-panel">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h3m2 0h3"/></svg>Google Calendar
         </button>
@@ -294,7 +305,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.30</span>
+        <span class="app-version">v1.31</span>
       </footer>
     </section>
   </main>
@@ -320,8 +331,9 @@
       <label hidden>Apply to<select id="google-event-scope"><option value="one">This event</option><option value="future">This and following</option><option value="all">Entire series</option></select></label>
       <label>Title<input id="google-event-title" type="text" maxlength="200" placeholder="Activity name" required></label>
       <div id="google-event-colour" class="event-colours" role="group" aria-label="Event colour"></div>
-      <label>Start date<input id="google-event-start" type="date" min="0001-01-01" max="9999-12-31" required></label>
-      <label>End date<input id="google-event-end" type="date" min="0001-01-01" max="9999-12-31" required></label>
+      <label class="event-all-day">All day<input id="google-event-all-day" type="checkbox"></label>
+      <label>Start date<span class="event-date"><input id="google-event-start" type="date" min="0001-01-01" max="9999-12-31" required></span></label>
+      <label>End date<span class="event-date"><input id="google-event-end" type="date" min="0001-01-01" max="9999-12-31" required></span></label>
       <div class="clock-row" id="google-event-from"></div>
       <div class="clock-row" id="google-event-to"></div>
       <section id="google-event-pattern" hidden>
@@ -332,7 +344,7 @@
         </select></label>
         <label hidden>Every <span><input id="google-event-every" type="number" min="1" max="365" value="1" required> <span id="google-event-unit"></span></span></label>
         <div id="google-event-days" role="group" aria-label="Repeat on" hidden></div>
-        <label hidden>Until<input id="google-event-until" type="date" max="9999-12-31"></label>
+        <label hidden>Until<span class="event-date"><input id="google-event-until" type="date" max="9999-12-31"></span></label>
         <small id="google-event-hint"></small>
       </section>
       <label>Location<input id="google-event-location" type="text" maxlength="1024" placeholder="Add a location"></label>
@@ -363,7 +375,9 @@
       <label>Task<select id="block-task"></select></label>
       <label>Title<input id="block-title" maxlength="200" required type="text" placeholder="Activity name"></label>
       <div id="block-colour" class="event-colours" role="group" aria-label="Event colour"></div>
-      <label>Start date<input type="date" id="block-start" min="0001-01-01" max="9999-12-31" required></label>
+      <label class="event-all-day">All day<input id="block-all-day" type="checkbox"></label>
+      <label>Start date<span class="event-date"><input type="date" id="block-start" min="0001-01-01" max="9999-12-31" required></span></label>
+      <label>End date<span class="event-date"><input type="date" id="block-finish" min="0001-01-01" max="9999-12-31" required></span></label>
       <div class="clock-row" id="from"></div>
       <div class="clock-row" id="to"></div>
       <label>Repeat<select id="block-repeat">
@@ -372,7 +386,7 @@
       </select></label>
       <label id="block-interval">Every <span><input id="block-every" type="number" min="1" max="365" value="1" required> <span id="block-unit"></span></span></label>
       <div id="block-days" role="group" aria-label="Repeat on"></div>
-      <label id="block-until">Until<input type="date" id="block-end" max="9999-12-31"></label>
+      <label id="block-until">Until<span class="event-date"><input type="date" id="block-end" max="9999-12-31"></span></label>
       <small id="series-note">Changes apply to the whole series, including its end date.</small>
       <label>Location<input id="block-location" type="text" maxlength="1024" placeholder="Add a location"></label>
       <section id="block-alerts" class="calendar-alerts"></section>

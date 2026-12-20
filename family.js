@@ -366,6 +366,7 @@ auth.onAuthStateChange((event, session) => {
     }
   }
   userId = session?.user.id;
+  loadCalendarColumns();
   loadStatus.hidden = !userId;
   byId("account").hidden = Boolean(userId);
   byId("login").hidden = Boolean(userId);
@@ -487,6 +488,10 @@ function closeSettings() {
   byId("settings-page").hidden = true;
   updateTabs();
   byId("workspace").hidden = !board;
+  if (scheduleVisible() && colourView) {
+    if (colourMode.hidden) setScheduleMode(true);
+    renderSchedule();
+  }
   if (window.scrollY) window.scrollTo(0, 0);
 }
 byId("settings-toggle").onclick = () => navigateTo("settings");

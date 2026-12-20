@@ -253,6 +253,14 @@ const repeatField = eventField("repeat");
 const ruleDays = ["MO","TU","WE","TH","FR","SA","SU"];
 weekdayButtons(eventField("days"));
 const googleClocks = eventClocks("google-event-", () => eventField("start").value === eventField("end").value);
+const googleAllDay = eventField("all-day");
+const googleRangeFields = eventRange(eventField("start"),eventField("end"));
+eventField("start").onchange = googleRangeFields.move;
+googleAllDay.onchange = () => {
+  for (const clock of Object.values(googleClocks)) clock.show(!googleAllDay.checked);
+  eventField("note").textContent = (selectedEvent.edit?.recurring ? "Choose which occurrences to change. " : "") +
+    (googleAllDay.checked ? "All day · Includes the end date." : "Times shown in " + Intl.DateTimeFormat().resolvedOptions().timeZone + ".");
+};
 function updateGoogleUnit() {
   const unit = {DAILY:"day", WEEKLY:"week", MONTHLY:"month", YEARLY:"year"}[repeatField.value];
   eventField("unit").textContent = unit ? unit + (eventField("every").value === "1" ? "" : "s") : "";
@@ -300,10 +308,15 @@ function setPattern(draft) {
     input.value=draft.edit ? draft.base[name] : "";
     input.closest("label").hidden=input.disabled=!draft.edit;
   }
+  googleRangeFields.sync();
+  googleAllDay.checked=draft.allDay;
+  googleAllDay.closest("label").hidden=!draft.edit;
+  if (draft.edit) googleAllDay.onchange();
   for (const name of ["from","to"]) {
     const clock=googleClocks[name];
     clock.show(Boolean(draft.edit && !draft.allDay));
-    if (draft.edit && !draft.allDay) {
+    if (draft.allDay) clock.value=name==="from" ? 540 : 600;
+    else if (draft.edit) {
       const [hour,minute]=draft.base[name].split(":").map(Number);
       clock.value=hour*60+minute;
     }
@@ -350,13 +363,13 @@ function editedRule(draft) {
   }
   const end=eventField("until").value;
   if (end && end<eventField("start").value) throw Error("Choose a repeat end on or after the start.");
-  if (end) rule+=";UNTIL="+(draft.allDay ? end.replaceAll("-","") :
+  if (end) rule+=";UNTIL="+(googleAllDay.checked ? end.replaceAll("-","") :
     new Date(end+"T23:59:59").toISOString().replace(/[-:]/g,"").replace(".000",""));
   return rule;
 }
 
 function googleDetail(event) {
-  const {edit,allDay} = event;
+  const {edit,allDay=false} = event;
   const start = allDay ? asDay(event.start) : new Date(event.start);
   const end = allDay ? asDay(shiftDate(event.end,-1)) : new Date(event.end);
   const time = date => clockTime(date.getHours()*60+date.getMinutes());
@@ -383,10 +396,7 @@ function googleDetail(event) {
   eventField("pattern").hidden=!edit || Boolean(edit.recurring);
   eventField("name").textContent = edit ? "Edit Google event" : event.title;
   eventField("error").textContent = "";
-  eventField("note").textContent = edit ?
-    (edit.recurring ? "Choose which occurrences to change. " : "") +
-    (allDay ? "All day · Includes the end date." : "Times shown in " + Intl.DateTimeFormat().resolvedOptions().timeZone + ".") :
-    "Google Calendar · " + (event.when || shortDay.format(start) + " · " +
+  if (!edit) eventField("note").textContent = "Google Calendar · " + (event.when || shortDay.format(start) + " · " +
       (allDay ? "All day" : time(start) + "–" + time(end))) + " · Read-only";
   eventField("save").hidden = eventField("delete").hidden = !edit;
   eventField("cancel").textContent = edit ? "Cancel" : "Close";
@@ -409,7 +419,8 @@ function refreshGoogleEvents() {
 async function changeGoogleEvent(remove) {
   const draft = selectedEvent;
   if (saving || !draft?.edit || !googleDialog.open) return;
-  const {edit,allDay,fields,family} = draft;
+  const {edit,fields,family} = draft;
+  const allDay = googleAllDay.checked;
   const error = eventField("error");
   error.textContent = "";
   const event = {id:edit.id,etag:edit.etag};
@@ -438,7 +449,15 @@ async function changeGoogleEvent(remove) {
         return;
       }
     }
-    if (["start","end","from","to"].some(name => value(name)!==draft.base[name])) {
+    if (allDay!==draft.allDay) {
+      if (series && repeatField.value==="keep" && draft.series.recurrence.some(rule=>rule.includes("UNTIL="))) {
+        error.textContent="Choose the repeat pattern again to convert its end date.";
+        return;
+      }
+      event.allDay=allDay;
+      if (!allDay) event.zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+    }
+    if (allDay!==draft.allDay || ["start","end","from","to"].some(name => value(name)!==draft.base[name])) {
       if (allDay) {
         event.start = value("start");
         event.end = shiftDate(value("end"),1);
@@ -554,7 +573,7 @@ blockCalendar.onchange = () => {
   blockColour.setDefault(google ? eventForm.colour : undefined);
   document.getElementById("block-heading").textContent = google ? "New Google event" : "New time block";
   document.getElementById("block-save").textContent = google ? "Add event" : "Save";
-  document.getElementById("series-note").textContent = "The series includes the end date.";
+  document.getElementById("series-note").textContent = "Until is the last date an occurrence can start.";
   blockError.textContent = "";
 };
 
@@ -568,13 +587,16 @@ async function submitEvent(value) {
   const event = {
     location:value.location,reminders:blockAlerts.value,
     title:value.title,colorId:value.colorId,date:firstOccurrence(value),from:value.from,to:value.to,
+    allDay:value.allDay,lastDate:shiftDate(firstOccurrence(value),value.spanDays),
     repeat:value.repeat,every:value.every,weekdays:value.weekdays,
-    until:new Date(value.end + "T23:59:59").toISOString(),
+    until:value.allDay ? value.end : new Date(value.end + "T23:59:59").toISOString(),
     timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone
   };
   try {
-    calendarInstant(event.date,clockTime(event.from));
-    if (event.to < 1440) calendarInstant(event.date,clockTime(event.to));
+    if (!event.allDay) {
+      calendarInstant(event.date,clockTime(event.from));
+      if (event.to < 1440) calendarInstant(event.lastDate,clockTime(event.to));
+    }
   } catch (e) {
     blockError.textContent = e.message;
     return;
@@ -601,7 +623,7 @@ async function submitEvent(value) {
   selectedDay = event.date;
   const opening = calendar.hidden;
   if (opening) showCalendar(true,true);
-  if (scheduleVisible()) scrollToMinute = Math.max(0,value.from-45);
+  if (scheduleVisible() && !event.allDay) scrollToMinute = Math.max(0,value.from-45);
   if (opening) renderSchedule();
   else refreshGoogleEvents();
 }

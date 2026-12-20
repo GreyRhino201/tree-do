@@ -73,6 +73,26 @@ function shiftDate(key, amount) {
   return dayKey(date);
 }
 
+// Date spans count local calendar boundaries, including across clock changes.
+function daysBetween(first, last) {
+  return (Date.parse(last) - Date.parse(first)) / 86400000;
+}
+
+function eventRange(start, finish) {
+  function sync() {
+    finish.min = start.value;
+    start.dataset.previous = start.value;
+  }
+  function move() {
+    if (!validDate(start.value)) return;
+    const old = start.dataset.previous;
+    const span = validDate(old) && validDate(finish.value) ? daysBetween(old,finish.value) : 0;
+    finish.value = shiftDate(start.value,Math.max(0,span));
+    sync();
+  }
+  return {sync,move};
+}
+
 function weekday(key) {
   return (asDay(key).getDay() + 6) % 7;
 }
@@ -93,6 +113,17 @@ function eventColour(item) {
   return eventColours.get(item.colorId)?.[1] || item.colour || "var(--accent)";
 }
 
+function eventSwatch(key) {
+  const [title,colour] = eventColours.get(key);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.value = key;
+  button.title = key ? title : "Calendar default";
+  button.setAttribute("aria-label",button.title);
+  button.style.setProperty("--swatch",colour);
+  return button;
+}
+
 function colourPicker(id) {
   const host = document.getElementById(id);
   const label = document.createElement("span");
@@ -107,13 +138,8 @@ function colourPicker(id) {
     name.textContent = eventColours.get(value)[0];
     for (const button of options.children) button.setAttribute("aria-pressed",String(button.value===value));
   }
-  for (const [key,[title,colour]] of eventColours) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.value = key;
-    button.title = key ? title : "Calendar default";
-    button.setAttribute("aria-label",button.title);
-    button.style.setProperty("--swatch",colour);
+  for (const key of eventColours.keys()) {
+    const button = eventSwatch(key);
     button.onclick = () => select(key);
     options.append(button);
   }
@@ -131,6 +157,117 @@ function colourPicker(id) {
 
 const blockColour = colourPicker("block-colour");
 const googleColour = colourPicker("google-event-colour");
+
+const colourMode = document.getElementById("colour-mode");
+const columnOptions = document.getElementById("column-options");
+const addColumn = document.getElementById("add-column");
+const columnError = document.getElementById("column-error");
+let colourView = false;
+let calendarColumns = [];
+
+function columnKey() { return "tree-do-calendar-columns/" + userId; }
+function columnName(group) {
+  return group.name.trim() || group.keys.map(key=>eventColours.get(key)[0]).join(" + ") || "Column name";
+}
+
+function loadCalendarColumns() {
+  calendarColumns = [];
+  const used = new Set();
+  try {
+    const stored = JSON.parse(localStorage.getItem(columnKey()));
+    if (userId && Array.isArray(stored)) {
+      for (const group of stored) {
+        if (!Array.isArray(group?.keys) || typeof group.name!=="string") continue;
+        const keys = [...new Set(group.keys)].filter(key=>eventColours.has(key) && !used.has(key));
+        keys.forEach(key=>used.add(key));
+        if (keys.length) calendarColumns.push({name:group.name.slice(0,40),keys});
+      }
+    }
+  } catch {}
+  columnError.hidden = true;
+  renderColumnOptions();
+}
+
+function saveCalendarColumns() {
+  const active = calendarColumns.filter(group=>group.keys.length);
+  colourMode.hidden = !active.length;
+  try {
+    localStorage.setItem(columnKey(),JSON.stringify(active));
+    columnError.hidden = true;
+  } catch {
+    columnError.textContent = "Couldn’t save columns on this device.";
+    columnError.hidden = false;
+  }
+}
+
+function updateColumnSwatches() {
+  addColumn.disabled = calendarColumns.length >= eventColours.size;
+  colourMode.hidden = !calendarColumns.some(group=>group.keys.length);
+  calendarColumns.forEach((group,i)=>{
+    const row = columnOptions.children[i];
+    row.querySelector("input").placeholder = columnName({...group,name:""});
+    row.querySelector("small").textContent = group.keys.map(key=>eventColours.get(key)[0]).join(", ") || "Choose one or more colours";
+    for (const button of row.querySelectorAll(".event-colours button")) {
+      const owner = calendarColumns.find(g=>g.keys.includes(button.value));
+      button.setAttribute("aria-pressed",String(owner===group));
+      button.classList.toggle("used-elsewhere",Boolean(owner && owner!==group));
+    }
+  });
+}
+
+function renderColumnOptions() {
+  columnOptions.replaceChildren();
+  calendarColumns.forEach((group,index)=>{
+    const row = document.createElement("section");
+    const header = document.createElement("div");
+    header.className = "row";
+    const name = document.createElement("input");
+    name.type = "text";
+    name.maxLength = 40;
+    name.value = group.name;
+    name.setAttribute("aria-label","Column "+(index+1)+" name");
+    name.oninput = () => {
+      group.name = name.value;
+      saveCalendarColumns();
+    };
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "quiet-button";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label","Remove column "+(index+1));
+    remove.onclick = () => {
+      calendarColumns.splice(index,1);
+      saveCalendarColumns();
+      renderColumnOptions();
+    };
+    header.append(name,remove);
+    const palette = document.createElement("div");
+    palette.className = "event-colours";
+    const choices = document.createElement("div");
+    choices.setAttribute("role","group");
+    choices.setAttribute("aria-label","Column "+(index+1)+" colours");
+    for (const key of eventColours.keys()) {
+      const button = eventSwatch(key);
+      button.onclick = () => {
+        const selected = group.keys.includes(key);
+        for (const other of calendarColumns) other.keys = other.keys.filter(k=>k!==key);
+        if (!selected) group.keys.push(key);
+        updateColumnSwatches();
+        saveCalendarColumns();
+      };
+      choices.append(button);
+    }
+    palette.append(choices);
+    row.append(header,palette,document.createElement("small"));
+    columnOptions.append(row);
+  });
+  updateColumnSwatches();
+}
+addColumn.onclick = () => {
+  calendarColumns.push({name:"",keys:[]});
+  renderColumnOptions();
+  columnOptions.lastElementChild.scrollIntoView?.({block:"nearest"});
+};
 
 function alertEditor(host) {
   const mode = document.createElement("select");
@@ -225,16 +362,20 @@ function readBlocks(entries) {
   const ids = new Set();
   return entries.map(item => {
     const { id, title, start, end, from, to, repeat, every, weekdays, taskId } = item;
+    const spanDays = item.spanDays ?? 0;
     if (!Number.isSafeInteger(id) || id < 1 || ids.has(id) || typeof title !== "string" ||
         !title.trim() || title.length > 200 || !validDate(start) || !validDate(end) || end < start ||
         !Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > 1440 ||
-        from >= to || from % 5 || to % 5 || !["", "day", "week", "month", "year"].includes(repeat) ||
+        !Number.isInteger(spanDays) || spanDays < 0 || spanDays > daysBetween(start,"9999-12-31") ||
+        from >= 1440 || to < 0 || (!spanDays && from >= to) ||
+        (item.allDay && (from !== 0 || to !== 1440)) || from % 5 || to % 5 || !["", "day", "week", "month", "year"].includes(repeat) ||
         !Number.isInteger(every) || every < 1 || every > 365 ||
         (taskId != null && (!Number.isSafeInteger(taskId) || taskId < 1)) ||
         (repeat === "week" && (!Array.isArray(weekdays) || !weekdays.length || weekdays.length > 7 ||
           weekdays.some(n => !Number.isInteger(n) || n < 0 || n > 6)))) throw Error("Invalid time block");
     ids.add(id);
     return { id, title, start, end, from, to, repeat, every,
+      spanDays: spanDays || undefined, allDay: item.allDay === true || undefined,
       location: typeof item.location==="string" ? item.location.slice(0,1024) : undefined,
       alerts: Array.isArray(item.alerts) ? item.alerts.filter(n=>Number.isInteger(n) && n>=0 && n<=40320).slice(0,5) : undefined,
       except: Array.isArray(item.except) ? item.except.filter(validDate) : undefined,
@@ -263,7 +404,22 @@ function occursOn(block, key) {
 
 function blocksOn(key) {
   if (currentList === "day") return [];
-  return (board.blocks || []).filter(block => occursOn(block, key)).sort((a,b) => a.from - b.from);
+  const segments = [];
+  for (const block of board.blocks || []) {
+    const span = block.spanDays || 0;
+    const age = daysBetween(block.start,key);
+    if (age < 0 || daysBetween(block.end,key) > span) continue;
+    // Keep the original occurrence date even when opening a continuation.
+    const first = block.repeat ? Math.max(0,daysBetween(block.end,key)) : age;
+    for (let offset=first; offset<=Math.min(span,age); offset++) {
+      const occurrence = shiftDate(key,-offset);
+      if (!occursOn(block,occurrence)) continue;
+      const from = offset ? 0 : block.from;
+      const to = offset===span ? block.to : 1440;
+      if (from<to) segments.push({...block,from,to,original:block,occurrence});
+    }
+  }
+  return segments.sort((a,b)=>Number(!!b.allDay)-Number(!!a.allDay) || a.from-b.from);
 }
 
 function blockName(block) {
@@ -277,18 +433,26 @@ function blockRow(block, showRange) {
   button.textContent = blockName(block);
   button.style.borderColor = eventColour(block);
   const meta = document.createElement("small");
-  const parts = [clockTime(block.from) + "–" + clockTime(block.to)];
+  const original = block.original || block;
+  const first = block.occurrence || firstOccurrence(original);
+  const last = shiftDate(first,original.spanDays || 0);
+  const parts = [original.allDay ? "All day" : clockTime(original.from) + "–" + clockTime(original.to)];
+  if (original.spanDays) {
+    parts[0] = original.allDay ? "All day · " + shortDay.format(asDay(first)) + " – " + shortDay.format(asDay(last)) :
+      shortDay.format(asDay(first)) + " " + clockTime(original.from) + " – " + shortDay.format(asDay(last)) + " " + clockTime(original.to);
+  }
   if (block.location) parts.push(block.location);
   if (showRange) {
     if (block.repeat) {
       parts.push("Every " + (block.every === 1 ? block.repeat : block.every + " " + block.repeat + "s"));
       if (block.repeat === "week") parts.push(block.weekdays.map(i => weekdayLabels[i]).join(", "));
     }
-    parts.push(block.start + (block.repeat ? " – " + block.end : ""));
+    if (block.repeat) parts.push("Until " + block.end);
+    else if (!block.spanDays) parts.push(block.start);
   }
   meta.textContent = parts.join(" · ");
   button.append(meta);
-  button.onclick = () => openBlock(block,showRange ? firstOccurrence(block) : selectedDay);
+  button.onclick = () => openBlock(original,first);
   return button;
 }
 
@@ -444,26 +608,31 @@ function resetSchedule() {
   document.querySelector("#schedule-body").replaceChildren();
 }
 
-function setScheduleMode(active) {
+function setScheduleMode(mode) {
+  const wasOpen = scheduleVisible();
+  const active = Boolean(mode);
+  colourView = mode==="colours" && !colourMode.hidden;
+  colourMode.setAttribute("aria-pressed",String(colourView));
   document.querySelector("#calendar-modes").hidden = currentList === "day";
   schedule.hidden = !active;
   document.querySelector("#month-view").hidden = active;
   scheduleMode.textContent = dayLayout.matches ? "Day" : "Week";
-  scheduleMode.setAttribute("aria-pressed", String(active));
+  scheduleMode.setAttribute("aria-pressed", String(active && !colourView));
   monthMode.setAttribute("aria-pressed", String(!active));
   add.setAttribute("aria-label", active ? "Add time block" : "New task");
   add.title = active ? "Add time block" : "New task";
-  if (active) scrollToMinute = 7 * 60;
+  if (active && !wasOpen) scrollToMinute = 7 * 60;
 }
 
 monthMode.onclick = () => showCalendar(true);
-scheduleMode.onclick = () => { if (!scheduleVisible()) showCalendar(true, true); };
+scheduleMode.onclick = () => { if (!scheduleVisible() || colourView) showCalendar(true, true); };
+colourMode.onclick = () => { if (!colourView) showCalendar(true, "colours"); };
 dayLayout.addEventListener?.("change", () => {
   scheduleMode.textContent = dayLayout.matches ? "Day" : "Week";
   if (scheduleVisible()) renderSchedule();
 });
-document.querySelector("#schedule-prev").onclick = () => selectDay(shiftDate(selectedDay, dayLayout.matches ? -1 : -7));
-document.querySelector("#schedule-next").onclick = () => selectDay(shiftDate(selectedDay, dayLayout.matches ? 1 : 7));
+document.querySelector("#schedule-prev").onclick = () => selectDay(shiftDate(selectedDay, colourView || dayLayout.matches ? -1 : -7));
+document.querySelector("#schedule-next").onclick = () => selectDay(shiftDate(selectedDay, colourView || dayLayout.matches ? 1 : 7));
 document.querySelector("#schedule-today").onclick = () => {
   scrollToMinute = Math.max(0, new Date().getHours() * 60 - 60);
   selectDay(dayKey(new Date()));
@@ -495,7 +664,7 @@ function assignLanes(entries) {
 
 function openEntry(entry, key) {
   if (entry.external) googleDetail(entry.external);
-  else if (entry.block) openBlock(entry.block, key);
+  else if (entry.block) openBlock(entry.block.original, entry.block.occurrence);
   else openTaskDialog({ task: entry.task });
 }
 
@@ -522,18 +691,58 @@ function chooseEntry(entries, key) {
   dialog.showModal();
 }
 
+function scheduleItems(key) {
+  const tasks = board.tasks.filter(task=>{
+    if (!task.dueBy || task.done || !matchesFilters(task)) return false;
+    const day = task.remind && task.early ? shiftDate(task.dueBy,-1) : task.dueBy;
+    return day===key || task.dueBy===key;
+  });
+  return {key,blocks:blocksOn(key),events:googleOn(key),tasks};
+}
+
+function colourColumns(key) {
+  const items = scheduleItems(key);
+  const groups = calendarColumns.filter(group=>group.keys.length).map(group=>({
+    key, label:columnName(group), keys:group.keys, blocks:[], events:[], tasks:[]
+  }));
+  const byColour = new Map();
+  for (const group of groups) for (const id of group.keys) byColour.set(id,group);
+  const other = {key,label:"Other",keys:[],blocks:[],events:[],tasks:[]};
+  other.defaultKey = [...eventColours.keys()].find(id=>!byColour.has(id));
+  for (const type of ["blocks","events","tasks"]) {
+    for (const item of items[type]) {
+      const group = byColour.get(item.colorId || "") || other;
+      group[type].push(item);
+    }
+  }
+  if (other.blocks.length || other.events.length || other.tasks.length) groups.push(other);
+  return groups;
+}
+
+// Keep the labels aligned when columns overflow on a narrow phone.
+const scheduleHead = document.getElementById("schedule-head");
+for (const [source,target] of [[scheduleScroll,scheduleHead],[scheduleHead,scheduleScroll]]) {
+  source.addEventListener("scroll",()=>{
+    if (colourView && target.scrollLeft!==source.scrollLeft) target.scrollLeft = source.scrollLeft;
+  });
+}
+
 function renderSchedule() {
   const head = document.querySelector("#schedule-head");
   const body = document.querySelector("#schedule-body");
-  const count = dayLayout.matches ? 1 : 7;
+  const count = colourView || dayLayout.matches ? 1 : 7;
   const first = count === 1 ? selectedDay : shiftDate(selectedDay, -weekday(selectedDay));
   const last = shiftDate(first, count - 1);
   googleRange(first,shiftDate(first,count));
   document.querySelector("#schedule-label").textContent = count === 1 ?
     fullDay.format(asDay(first)) : shortDay.format(asDay(first)) + " – " + shortDay.format(asDay(last)) + " " + last.slice(0,4);
+  const columns = colourView ? colourColumns(first) :
+    Array.from({length:count},(_,i)=>scheduleItems(shiftDate(first,i)));
   const oldScroll = scheduleScroll.scrollTop;
-  schedule.classList.toggle("single", count === 1);
-  schedule.style.setProperty("--columns", count);
+  const oldLeft = colourView ? scheduleScroll.scrollLeft : 0;
+  schedule.classList.toggle("single", count===1 && !colourView);
+  schedule.classList.toggle("by-colour",colourView);
+  schedule.style.setProperty("--columns", columns.length);
   head.replaceChildren(document.createElement("div"));
   const scale = document.createElement("div");
   scale.className = "hour-scale";
@@ -545,35 +754,62 @@ function renderSchedule() {
   compactLabels?.disconnect();
   body.replaceChildren(scale);
   const today = dayKey(new Date());
-  for (let i = 0; i < count; i++) {
-    const key = shiftDate(first, i);
+  for (const {key,label,keys,defaultKey,blocks,events,tasks} of columns) {
+    const create = minute => openBlock(null,key,minute,keys?.[0] ?? defaultKey);
     const heading = document.createElement("div");
     const day = document.createElement("button");
     day.type = "button";
-    day.textContent = weekdayLabels[weekday(key)] + " " + Number(key.slice(-2));
-    day.setAttribute("aria-label", "Add block on " + fullDay.format(asDay(key)));
-    if (today === key) day.setAttribute("aria-current", "date");
-    day.onclick = () => openBlock(null, key);
+    if (colourView) {
+      day.className = "colour-heading";
+      day.title = label;
+      day.textContent = label;
+      const strip = document.createElement("span");
+      for (const id of keys) {
+        const part = document.createElement("i");
+        part.style.background = eventColours.get(id)[1];
+        strip.append(part);
+      }
+      day.append(strip);
+    } else {
+      day.textContent = weekdayLabels[weekday(key)] + " " + Number(key.slice(-2));
+      if (today === key) day.setAttribute("aria-current", "date");
+    }
+    day.setAttribute("aria-label", "Add block " + (label ? "in "+label+" " : "") + "on " + fullDay.format(asDay(key)));
+    day.onclick = () => create(540);
     heading.append(day);
     head.append(heading);
     const column = document.createElement("div");
     column.className = "schedule-column";
     column.dataset.date = key;
+    if (label) {
+      column.setAttribute("role","group");
+      column.setAttribute("aria-label",label);
+    }
     column.onclick = event => {
       if (event.target !== column) return;
       const rect = column.getBoundingClientRect();
       const minute = Math.floor((event.clientY - rect.top) / rect.height * 288) * 5;
-      openBlock(null, key, Math.min(1435, Math.max(0, minute)));
+      create(Math.min(1435, Math.max(0, minute)));
     };
-    const entries = blocksOn(key).map(block => ({ from: block.from, to: block.to, block }));
-    for (const event of googleOn(key)) {
+    const entries = [];
+    for (const block of blocks) {
+      if (!block.allDay) {
+        entries.push({from:block.from,to:block.to,block});
+        continue;
+      }
+      const line = document.createElement("button");
+      line.className = "all-day";
+      line.textContent = line.title = blockName(block);
+      line.style.borderColor = eventColour(block);
+      line.onclick = () => openBlock(block.original,block.occurrence);
+      heading.append(line);
+    }
+    for (const event of events) {
       if (event.allDay) heading.append(googleRow(event));
       else entries.push({from:event.from,to:event.to,external:event});
     }
-    for (const task of board.tasks) {
-      if (!task.dueBy || task.done || !matchesFilters(task)) continue;
-      const reminder = task.remind && (task.early ? shiftDate(task.dueBy, -1) : task.dueBy);
-      if (reminder === key) {
+    for (const task of tasks) {
+      if (task.remind && (!task.early || task.dueBy!==key)) {
         const [h,m] = task.remind.split(":").map(Number);
         entries.push({ from: h * 60 + m, to: h * 60 + m, task });
       } else if (task.dueBy === key) {
@@ -616,6 +852,7 @@ function renderSchedule() {
     }
     body.append(column);
   }
+  head.scrollLeft = scheduleScroll.scrollLeft = oldLeft;
   scheduleScroll.scrollTop = scrollToMinute == null ? oldScroll : scrollToMinute * scheduleScroll.scrollHeight / 1440;
   scrollToMinute = undefined;
 }
@@ -624,7 +861,10 @@ const blockField = name => document.getElementById("block-" + name);
 const blockTask = blockField("task");
 const blockTitle = blockField("title");
 const blockStart = blockField("start");
-const blockEnd = blockField("end");
+const blockEnd = blockField("end"); // Last recurrence start, separate from the event's own end.
+const blockFinish = blockField("finish");
+const blockRange = eventRange(blockStart,blockFinish);
+const blockAllDay = blockField("all-day");
 const blockRepeat = blockField("repeat");
 const blockEvery = blockField("every");
 const blockDays = blockField("days");
@@ -634,6 +874,8 @@ const blockScope = blockField("scope");
 blockScope.onchange = () => {
   const one = blockScope.value==="one";
   blockStart.value = blockScope.value==="all" ? editingBlock.start : occurrenceDate;
+  blockFinish.value = shiftDate(blockStart.value,editingBlock.spanDays || 0);
+  blockRange.sync();
   blockRepeat.value = one ? "" : editingBlock.repeat;
   blockEnd.value = editingBlock.end;
   blockEvery.value = editingBlock.every;
@@ -695,7 +937,11 @@ function eventClocks(prefix, sameDay) {
   };
   return {from, to};
 }
-const {from:startClock, to:endClock} = eventClocks("", () => true);
+const {from:startClock, to:endClock} = eventClocks("", () => blockStart.value===blockFinish.value);
+blockAllDay.onchange = () => {
+  startClock.show(!blockAllDay.checked);
+  endClock.show(!blockAllDay.checked);
+};
 
 function weekdayButtons(host) {
   for (const label of weekdayLabels) {
@@ -729,6 +975,7 @@ blockRepeat.onchange = () => {
   if (blockRepeat.value) blockEnd.scrollIntoView?.({block:"nearest"});
 };
 blockStart.onchange = () => {
+  blockRange.move();
   if (validDate(blockStart.value)) {
     if (blockRepeat.value !== "week" || !editingBlock) selectWeekdays([weekday(blockStart.value)]);
     if (blockEnd.value < blockStart.value) blockEnd.value = "";
@@ -736,7 +983,7 @@ blockStart.onchange = () => {
   updateBlockFields();
 };
 
-function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : selectedDay, minute = 540) {
+function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : selectedDay, minute = 540, colorId = "") {
   if (saving || loading || currentList === "day" || !board) return;
   editingBlock = block;
   occurrenceDate = date;
@@ -746,7 +993,7 @@ function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : s
   blockScope.options[0].disabled = blockScope.options[1].disabled = Boolean(block?.repeat && !occursOn(block,date));
   blockRepeat.closest("label").hidden = false;
   blockField("location").value = block?.location || "";
-  blockColour.reset(block);
+  blockColour.reset(block || {colorId});
   prepareEventForm(Boolean(block));
   if (block) blockAlerts.reset(false,{overrides:block.alerts?.map(minutes=>({minutes}))});
   blockField("heading").textContent = block ? "Edit time block" : blockCalendar.value ? "New Google event" : "New time block";
@@ -760,9 +1007,13 @@ function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : s
   if (blockTask.selectedIndex < 0) blockTask.selectedIndex = 0;
   blockTitle.value = block ? blockName(block) : "";
   blockStart.value = block?.start || date;
+  blockFinish.value = shiftDate(blockStart.value,block?.spanDays || 0);
+  blockRange.sync();
+  blockAllDay.checked = Boolean(block?.allDay);
+  blockAllDay.onchange();
   blockEnd.value = block?.repeat ? block.end : "";
-  startClock.value = block?.from ?? minute;
-  endClock.value = block?.to ?? Math.min(1440, minute + 60);
+  startClock.value = block?.allDay ? 540 : block?.from ?? minute;
+  endClock.value = block?.allDay ? 600 : block?.to ?? Math.min(1440, minute + 60);
   blockRepeat.value = block?.repeat || "";
   blockEvery.value = block?.every || 1;
   selectWeekdays(block?.repeat === "week" ? block.weekdays : [weekday(blockStart.value)]);
@@ -775,20 +1026,25 @@ function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : s
 async function changeBlock(value) {
   const original = editingBlock;
   const scope = blockScope.value;
+  let savedId = original?.id;
   blockError.textContent = "";
   const ok = await save((tasks, categories, changed, next) => {
     const blocks = next.blocks ??= [];
     if (value?.taskId) requireUnchanged(tasks.some(task => task.id === value.taskId));
-    if (!original) return appendItem(blocks, value);
+    function insert(item) {
+      appendItem(blocks,item);
+      savedId = blocks.at(-1).id;
+    }
+    if (!original) return insert(value);
     const index = blocks.findIndex(item => item.id === original.id);
     requireUnchanged(JSON.stringify(blocks[index]) === JSON.stringify(original));
     if (original.repeat && scope==="one") {
       requireUnchanged(occursOn(original,occurrenceDate));
       blocks[index].except = [...(original.except || []),occurrenceDate];
-      if (value) appendItem(blocks,value);
+      if (value) insert(value);
     } else if (original.repeat && scope==="future" && occurrenceDate>firstOccurrence(original)) {
       blocks[index].end=shiftDate(occurrenceDate,-1);
-      if (value) appendItem(blocks,{...value,except:original.except?.filter(day=>day>=occurrenceDate)});
+      if (value) insert({...value,except:original.except?.filter(day=>day>=occurrenceDate)});
     } else if (value) blocks[index] = { id: original.id, ...value, except:value.repeat ? original.except : undefined };
     else blocks.splice(index, 1);
   });
@@ -798,8 +1054,9 @@ async function changeBlock(value) {
   }
   blockDialog.close();
   if (value && !calendar.hidden) {
-    if (scheduleVisible()) scrollToMinute = Math.max(0, value.from - 45);
-    selectDay(occursOn(value, selectedDay) ? selectedDay : firstOccurrence(value));
+    const visible = blocksOn(selectedDay).find(b=>b.id===savedId);
+    if (scheduleVisible() && !value.allDay) scrollToMinute = Math.max(0, (visible?.from ?? value.from) - 45);
+    selectDay(visible || occursOn(value, selectedDay) ? selectedDay : firstOccurrence(value));
   }
 }
 
@@ -820,7 +1077,8 @@ blockForm.onsubmit = event => {
     colorId: blockColour.value || undefined,
     location:blockField("location").value.trim() || undefined,
     alerts:blockAlerts.value.overrides?.map(r=>r.minutes),
-    from: startClock.value, to: endClock.value, start: blockStart.value,
+    allDay:blockAllDay.checked, spanDays:daysBetween(blockStart.value,blockFinish.value),
+    from:blockAllDay.checked ? 0 : startClock.value, to:blockAllDay.checked ? 1440 : endClock.value, start:blockStart.value,
     end: repeat ? blockEnd.value : blockStart.value, repeat,
     every: repeat ? Number(blockEvery.value) : 1,
     weekdays: [...blockDays.children].flatMap((b,i) => b.getAttribute("aria-pressed") === "true" ? [i] : [])
@@ -828,7 +1086,7 @@ blockForm.onsubmit = event => {
   if (editingBlock && blockScope.value==="future" && value.start<occurrenceDate)
     blockError.textContent="The new series cannot start before the selected occurrence.";
   else if (!value.title) blockError.textContent = "Enter an activity name.";
-  else if (value.to <= value.from) blockError.textContent = "Choose an end time after the start time.";
+  else if (value.spanDays<0 || (!value.spanDays && value.to <= value.from)) blockError.textContent = "Choose an end time after the start time.";
   else if (repeat === "week" && (!value.weekdays.length || firstOccurrence(value) > value.end))
     blockError.textContent = "Choose a weekday within the date range.";
   else if (editingBlock) changeBlock(value);
