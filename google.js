@@ -211,7 +211,6 @@ function googleRange(first,until) {
   googleRequest("events",{family,start:midnight(first),end:midnight(until)}).then(result=>{
     if (googlePeriod !== period) return;
     period.destination = result.destination || null;
-    if (result.destination) googleMessage.textContent = "Google Calendar · " + result.destination.name;
     googleDays = googleSegments(result.events || [],first,until);
     if (result.partial) googleMessage.textContent = "Some Google events are unavailable. Check Google Calendar in Settings.";
     if (googleDays.size) renderCalendar();

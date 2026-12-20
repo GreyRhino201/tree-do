@@ -27,7 +27,13 @@ input:not([type=checkbox],[type=color]), select { color: var(--text); background
 input::placeholder { color: var(--secondary); opacity: .85; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--text); font: 1rem system-ui, sans-serif; }
-main { width: min(100% - 1.5rem, 36rem); margin: clamp(.5rem, 2vh, 1.25rem) auto; }
+main {
+  --bottom-gap: clamp(.5rem, 2vh, 1.25rem);
+  --top-gap: var(--bottom-gap);
+  width: min(100% - 1.5rem, 36rem);
+  margin: var(--top-gap) auto var(--bottom-gap);
+}
+main:has(#lists:not([hidden])) { --top-gap: max(env(safe-area-inset-top, 0px), var(--bottom-gap) / 2); }
 h1 { margin: 0 auto 0 0; font-size: clamp(1.5rem, 5vw, 1.9rem); letter-spacing: -.06em; }
 header { display: flex; align-items: center; flex-wrap: wrap; }
 form { margin-top: .35rem; }
@@ -81,6 +87,8 @@ li { list-style: none; margin-bottom: .22rem; }
 li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
 [hidden] { display: none !important; }
 .task-search { position: sticky; top: 0; z-index: 2; background: var(--page); padding-block: .32rem; margin: 0; }
+.task-search:has(.search-field[hidden]) { position: static; justify-content: flex-end; padding: 0; }
+.task-search:has(.search-field[hidden]):has(#completed-toggle[hidden]) { display: none; }
 #clear-search {
   position: absolute;
   right: 0;
@@ -186,7 +194,7 @@ main { padding-bottom: 5rem; }
 main:has(#workspace:not([hidden]) #list-view:not([hidden])) {
   display: flex;
   flex-direction: column;
-  min-height: calc(100svh - 2 * clamp(.5rem, 2vh, 1.25rem));
+  min-height: calc(100svh - var(--top-gap) - var(--bottom-gap));
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 #workspace, #list-view { display: flex; flex-direction: column; flex: 1 0 auto; min-width: 0; }
@@ -343,7 +351,7 @@ main { position: relative; }
 #connection { font-size: .9rem; overflow-wrap: anywhere; }
 
 #workspace > header, #settings-page > header { flex-wrap: nowrap; margin-top: .35rem; min-height: 44px; }
-#new-task, #view-toggle, #filter-toggle {
+#new-task, #view-toggle, #search-toggle, #filter-toggle {
   display: grid;
   place-items: center;
   flex: 0 0 44px;
@@ -355,7 +363,7 @@ main { position: relative; }
 #view-toggle[aria-expanded=false] .list-symbol,
 #view-toggle[aria-expanded=true] .calendar-symbol { display: none; }
 #workspace > header { position: relative; }
-#filter-toggle.active, #filter-toggle[aria-expanded=true] { background: var(--wash); }
+#search-toggle[aria-expanded=true], #filter-toggle.active, #filter-toggle[aria-expanded=true] { background: var(--wash); }
 #filter-toggle.active::after {
   content: "";
   position: absolute;
@@ -484,7 +492,19 @@ main { position: relative; }
 .month-nav { display: flex; align-items: center; gap: .3rem; margin: .5rem 0; }
 .month-nav button { background: transparent; color: var(--accent); font-size: 1.5rem; min-width: 40px; padding: 0; }
 #month-label { flex: 1; text-align: center; }
-#today { background: var(--surface); padding-inline: .6rem; font-size: .83rem; }
+#calendar .month-nav :is(.today-icon, #schedule-density) {
+  display: grid; place-items: center; background: var(--surface); border-radius: .55rem;
+}
+.month-nav svg {
+  width: 22px; height: 22px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.today-icon text { fill: currentColor; stroke: none; font-size: 9px; font-weight: 700; }
+#schedule.compact .compact-icon, #schedule:not(.compact) .expand-icon { display: none; }
+@media (max-width: 390px) {
+  #schedule .month-nav { gap: .12rem; }
+  #calendar #schedule-label { font-size: .91rem; }
+}
 .weekdays, #days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .18rem; }
 .weekdays { font-size: .75rem; text-align: center; color: var(--secondary); margin-bottom: .35rem; }
 #days { margin-bottom: 1rem; }
@@ -707,7 +727,8 @@ main { position: relative; }
 #calendar-modes button[aria-pressed=true] { background: var(--surface); color: var(--accent); font-weight: 600; }
 #block-days button[aria-pressed=true], #schedule-head button[aria-current] { background: var(--accent); color: var(--on-accent); }
 #schedule-label { flex: 1; text-align: center; }
-#schedule-today { background: var(--surface); padding-inline: .6rem; font-size: .83rem; }
+#schedule { --half-hour: 60px; --event-min: 19px; }
+#schedule.compact { --half-hour: 18px; --event-min: var(--half-hour); }
 #schedule-grid {
   display: flex; flex-direction: column; border-radius: .75rem; overflow: hidden;
   max-height: max(45dvh, 100dvh - 19rem); background: var(--surface);
@@ -720,7 +741,7 @@ main { position: relative; }
 #schedule-head { flex: none; border-bottom: 1px solid var(--rule); max-height: 20dvh; }
 @media (max-width: 639px) {
   main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden])) {
-    display: flex; flex-direction: column; height: calc(100dvh - 2 * clamp(.5rem, 2vh, 1.25rem));
+    display: flex; flex-direction: column; height: calc(100dvh - var(--top-gap) - var(--bottom-gap));
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
   #workspace:has(#calendar:not([hidden]) #schedule:not([hidden])),
@@ -742,13 +763,14 @@ main { position: relative; }
   min-height: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .hour-scale span {
-  display: block; height: 120px; color: var(--secondary); text-align: center;
+  display: block; height: calc(2 * var(--half-hour)); color: var(--secondary); text-align: center;
   font-size: .7rem; font-variant-numeric: tabular-nums;
 }
 .schedule-column {
   position: relative; border-left: 1px solid var(--rule); cursor: crosshair;
-  background: repeating-linear-gradient(var(--rule) 0 1px, transparent 1px 60px,
-    color-mix(in srgb, var(--rule) 45%, transparent) 60px 61px, transparent 61px 120px);
+  background: repeating-linear-gradient(var(--rule) 0 1px, transparent 1px var(--half-hour),
+    color-mix(in srgb, var(--rule) 45%, transparent) var(--half-hour) calc(var(--half-hour) + 1px),
+    transparent calc(var(--half-hour) + 1px) calc(2 * var(--half-hour)));
 }
 .schedule-column button {
   position: absolute; overflow: hidden; padding: 2px 3px; min-height: 19px;
@@ -760,6 +782,18 @@ main { position: relative; }
   border-left: 3px solid var(--accent); border-radius: .3rem; box-shadow: inset 0 -1px var(--surface);
 }
 .time-block small { font-size: .68rem; }
+.compact .schedule-column button {
+  display: flex; flex-direction: row; align-items: flex-start; justify-content: flex-start;
+  min-height: var(--event-min); line-height: 17px; padding: 0 3px; column-gap: 4px;
+}
+.compact .event-title {
+  flex: none; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.compact .schedule-column small {
+  order: 1; flex: none; font-size: .68rem; line-height: 17px; white-space: nowrap; color: var(--secondary);
+}
+.compact .schedule-column button.time-below { flex-direction: column; }
+.compact .schedule-column .title-only small { visibility: hidden; position: absolute; }
 .schedule-help, #series-note { font-size: .8rem; color: var(--secondary); }
 :is(#block-heading, #google-event-name):focus { outline: none; }
 :is(#block-form, #google-editor) { display: grid; grid-template-columns: minmax(0,1fr); gap: .55rem; padding-bottom: .8rem; }

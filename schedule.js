@@ -14,6 +14,58 @@ const padTime = n => String(n).padStart(2, "0");
 const clockTime = minutes => padTime(Math.floor(minutes / 60)) + ":" + padTime(minutes % 60);
 const weekdayLabels = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 let scrollToMinute;
+const densityButton = document.getElementById("schedule-density");
+const densityKey = "tree-do-schedule-density";
+let compactSchedule = true;
+try { compactSchedule = localStorage.getItem(densityKey) !== "expanded"; } catch {}
+
+function updateDensity() {
+  schedule.classList.toggle("compact",compactSchedule);
+  densityButton.title = compactSchedule ? "Expand calendar" : "Compact calendar";
+  densityButton.setAttribute("aria-label",densityButton.title);
+}
+updateDensity();
+
+densityButton.onclick = () => {
+  // Anchor the middle of the visible time range, even when the new scale
+  // fits all 24 hours and the browser has to clamp the scroll position.
+  const centre = (scheduleScroll.scrollTop + scheduleScroll.clientHeight/2) /
+    Math.max(1,scheduleScroll.scrollHeight);
+  compactSchedule = !compactSchedule;
+  updateDensity();
+  try { localStorage.setItem(densityKey,compactSchedule ? "compact" : "expanded"); } catch {}
+  renderSchedule();
+  scheduleScroll.scrollTop = centre * scheduleScroll.scrollHeight - scheduleScroll.clientHeight/2;
+};
+
+function updateTodayIcons() {
+  for (const label of document.querySelectorAll(".today-icon text")) label.textContent = new Date().getDate();
+}
+
+// Measure the full label and time, including on resize and when overlapping
+// entries split a column. Hidden times remain in the button's accessible name.
+const compactLabels = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(entries => {
+  for (const {target,contentRect} of entries) {
+    const title = target.querySelector(".event-title");
+    const time = target.querySelector("small");
+    const inline = title.scrollWidth + 4 + time.scrollWidth <= contentRect.width;
+    const below = !inline && contentRect.height >= 34 && time.scrollWidth <= contentRect.width;
+    target.classList.toggle("time-below",below);
+    target.classList.toggle("title-only",!inline && !below);
+  }
+});
+
+function compactLabel(button,title,time,task) {
+  const name = document.createElement("span");
+  name.className = "event-title";
+  name.textContent = title;
+  const stamp = document.createElement("small");
+  stamp.textContent = time;
+  if (task) button.append(stamp," ",name);
+  else button.append(name,stamp);
+  compactLabels?.observe(button);
+}
+
 
 function shiftDate(key, amount) {
   const date = asDay(key);
@@ -289,6 +341,7 @@ function resetSchedule() {
   eventForm = undefined;
   resetBlockCategory();
   document.querySelector("#schedule-head").replaceChildren();
+  compactLabels?.disconnect();
   document.querySelector("#schedule-body").replaceChildren();
 }
 
@@ -319,6 +372,7 @@ document.querySelector("#schedule-today").onclick = () => {
 
 // Overlapping entries share the available column, including simultaneous reminders.
 function assignLanes(entries) {
+  const minimum = compactSchedule ? 30 : 10;
   entries.sort((a,b) => a.from - b.from || b.to - a.to);
   let group = [], ends = [];
   function finish() {
@@ -327,11 +381,11 @@ function assignLanes(entries) {
     ends = [];
   }
   for (const entry of entries) {
-    const start = Math.min(entry.from, 1430);
+    const start = Math.min(entry.from, 1440 - minimum);
     if (ends.every(end => end <= start)) finish();
     const free = ends.findIndex(end => end <= start);
     entry.lane = free < 0 ? ends.length : free;
-    ends[entry.lane] = Math.max(entry.to, entry.from + 10);
+    ends[entry.lane] = Math.max(entry.to, start + minimum);
     group.push(entry);
   }
   finish();
@@ -356,6 +410,7 @@ function renderSchedule() {
     label.textContent = padTime(h) + ":00";
     scale.append(label);
   }
+  compactLabels?.disconnect();
   body.replaceChildren(scale);
   const today = dayKey(new Date());
   for (let i = 0; i < count; i++) {
@@ -408,13 +463,16 @@ function renderSchedule() {
       const time = external?.timeLabel || clockTime(from) + (task ? "" : "–" + clockTime(to));
       button.title = time + " " + title;
       button.setAttribute("aria-label", button.title);
-      button.textContent = task ? time + ' ' + title : title;
-      if (to - from >= 20) {
-        const small = document.createElement("small");
-        small.textContent = time;
-        button.append(small);
+      if (compactSchedule) compactLabel(button,title,time,task);
+      else {
+        button.textContent = task ? time + ' ' + title : title;
+        if (to - from >= 20) {
+          const small = document.createElement("small");
+          small.textContent = time;
+          button.append(small);
+        }
       }
-      button.style.top = "min(" + from / 14.4 + "%, 100% - 19px)";
+      button.style.top = "min(" + from / 14.4 + "%, 100% - var(--event-min))";
       button.style.height = (to - from) / 14.4 + "%";
       button.style.left = lane * 100 / lanes + "%";
       button.style.width = 100 / lanes + "%";
@@ -423,7 +481,7 @@ function renderSchedule() {
     }
     body.append(column);
   }
-  scheduleScroll.scrollTop = scrollToMinute == null ? oldScroll : scrollToMinute * 2;
+  scheduleScroll.scrollTop = scrollToMinute == null ? oldScroll : scrollToMinute * scheduleScroll.scrollHeight / 1440;
   scrollToMinute = undefined;
 }
 

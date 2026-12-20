@@ -915,3 +915,73 @@ test("Google colour-only edits use the selected colour, then return to calendar 
     assert.deepEqual(changes.at(-1),{id:"evt",etag:"v1",colorId:after || null});
   }
 });
+
+test("Schedule starts compact, switches density across lists and keeps Today and overlapping events usable",async t=>{
+  const server=shared();
+  const a=await client(t,"a",server);
+  const win=a("#schedule").ownerDocument.defaultView;
+  a("#open-schedule").click();
+  assert.ok(a("#schedule").classList.contains("compact"));
+  assert.equal(a("#schedule-density").getAttribute("aria-label"),"Expand calendar");
+  const short=[{from:540,to:545},{from:555,to:565},{from:570,to:600}];
+  win.assignLanes(short);
+  assert.deepEqual(short.map(e=>e.lane),[0,1,0]);
+  a("#schedule-next").click();
+  a("#schedule-today").click();
+  assert.equal(a("#schedule-head [aria-current]").getAttribute("aria-current"),"date");
+  assert.equal(a("#schedule-today text").textContent,String(new Date().getDate()));
+  a("#schedule-density").click();
+  assert.equal(a("#schedule").classList.contains("compact"),false);
+  assert.equal(a("#schedule-density").title,"Compact calendar");
+  assert.equal(win.localStorage.getItem("tree-do-schedule-density"),"expanded");
+  win.assignLanes(short);
+  assert.deepEqual(short.map(e=>e.lane),[0,0,0]);
+  a("#personal-list").click();
+  await until(()=>a("#list-title").textContent==="Personal");
+  a("#view-toggle").click();
+  a("#schedule-mode").click();
+  assert.equal(a("#schedule-density").title,"Compact calendar");
+  a("#schedule-density").click();
+  assert.ok(a("#schedule").classList.contains("compact"));
+  assert.equal(server.writes,0);
+});
+
+test("List search opens on demand, clears on close and keeps Done accessible",async t=>{
+  const server=shared();
+  server.data.board.tasks=[
+    {id:1,title:"Milk",done:false},
+    {id:2,title:"Bread",done:true}
+  ];
+  const a=await client(t,"a",server);
+  const win=a("#workspace").ownerDocument.defaultView;
+  const search=a("#search");
+  search.closest(".task-search").scrollIntoView=()=>{};
+  const key=(target,key)=>target.dispatchEvent(new win.KeyboardEvent("keydown",{key,bubbles:true}));
+  assert.equal(a("#search-field").hidden,true);
+  assert.equal(a("#completed-toggle").hidden,false);
+  a("#search-toggle").click();
+  assert.equal(win.document.activeElement,search);
+  search.value="Bread";
+  search.dispatchEvent(new win.Event("input"));
+  assert.equal(a('li[data-id="1"]').hidden,true);
+  assert.equal(a('li[data-id="2"]').hidden,false);
+  a("#search-toggle").click();
+  assert.equal(search.value,"");
+  assert.equal(a('li[data-id="1"]').hidden,false);
+  assert.equal(a("#search-field").hidden,true);
+  a("#view-toggle").click();
+  assert.equal(a("#search-toggle").hidden,true);
+  key(win.document.body,"/");
+  assert.equal(a("#calendar").hidden,true);
+  assert.equal(win.document.activeElement,search);
+  key(search,"Escape");
+  assert.equal(a("#search-field").hidden,true);
+  assert.equal(win.document.activeElement,a("#search-toggle"));
+  for (const id of ["personal","day"]) {
+    a("#search-toggle").click();
+    a("#"+id+"-list").click();
+    await until(()=>a("#"+id+"-list").getAttribute("aria-pressed")==="true");
+    assert.equal(a("#search-field").hidden,true);
+    assert.equal(a("#search-toggle").hidden,false);
+  }
+});

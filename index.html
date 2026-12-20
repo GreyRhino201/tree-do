@@ -88,6 +88,12 @@
             <path class="list-symbol" d="M4 6h.25M4 12h.25M4 18h.25M9 6h11M9 12h11M9 18h11"/>
           </svg>
         </button>
+        <button id="search-toggle" type="button" aria-label="Search tasks" title="Search tasks" aria-expanded="false" aria-controls="search-field" aria-keyshortcuts="/">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="6.8"/>
+            <path d="m16 16 5 5"/>
+          </svg>
+        </button>
         <button id="filter-toggle" type="button" aria-label="Sort and filter" title="Sort and filter" aria-expanded="false" aria-controls="filters">
           <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
             <path d="M3 6h18M6 12h12M10 18h4"/>
@@ -130,7 +136,19 @@
             <button type="button" id="schedule-prev" aria-label="Previous period">‹</button>
             <h2 id="schedule-label" aria-live="polite"></h2>
             <button type="button" id="schedule-next" aria-label="Next period">›</button>
-            <button type="button" id="schedule-today">Today</button>
+            <button type="button" id="schedule-today" class="today-icon" aria-label="Today" title="Today">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="4.5" width="18" height="17" rx="3"/>
+                <path d="M7 2.5v4m10-4v4M3 9h18"/>
+                <text x="12" y="18.5" text-anchor="middle"></text>
+              </svg>
+            </button>
+            <button type="button" id="schedule-density" aria-controls="schedule-grid" aria-label="Expand calendar">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path class="expand-icon" d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/>
+                <path class="compact-icon" d="M12 2v7M8 5l4 4 4-4M12 22v-7M8 19l4-4 4 4"/>
+              </svg>
+            </button>
           </div>
           <div id="schedule-grid">
             <div id="schedule-head"></div>
@@ -145,7 +163,13 @@
             <button type="button" id="previous-month" aria-label="Previous month">‹</button>
             <h2 id="month-label" aria-live="polite"></h2>
             <button type="button" id="next-month" aria-label="Next month">›</button>
-            <button type="button" id="today">Today</button>
+            <button type="button" id="today" class="today-icon" aria-label="Today" title="Today">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="4.5" width="18" height="17" rx="3"/>
+                <path d="M7 2.5v4m10-4v4M3 9h18"/>
+                <text x="12" y="18.5" text-anchor="middle"></text>
+              </svg>
+            </button>
           </div>
           <div class="weekdays" aria-hidden="true">
             <span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>
@@ -158,9 +182,9 @@
       </section>
       <div id="list-view">
         <div class="row task-search" role="search">
-          <div class="search-field">
+          <div class="search-field" id="search-field" hidden>
             <input id="search" type="search" aria-label="Search tasks and categories" placeholder="Search tasks and categories" enterkeyhint="search">
-            <button id="clear-search" type="button" aria-label="Clear search" hidden>×</button>
+            <button id="clear-search" type="button" aria-label="Close search">×</button>
           </div>
           <button id="completed-toggle" class="quiet-button" type="button" aria-expanded="false" aria-controls="tasks" hidden></button>
         </div>
@@ -270,7 +294,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.26</span>
+        <span class="app-version">v1.27</span>
       </footer>
     </section>
   </main>

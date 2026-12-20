@@ -5,6 +5,8 @@ const newCategory = document.querySelector("#new-category");
 const categoryCreate = document.querySelector("#category-create");
 const status = document.querySelector("#status");
 const search = document.querySelector("#search");
+const searchToggle = document.querySelector("#search-toggle");
+const searchField = document.querySelector("#search-field");
 const clearSearch = document.querySelector("#clear-search");
 const searchStatus = document.querySelector("#search-status");
 const completedToggle = document.querySelector("#completed-toggle");
@@ -104,7 +106,7 @@ function filterTasks() {
   completedToggle.textContent = `Done (${done})`;
   completedToggle.setAttribute("aria-label", `${showCompleted ? "Hide" : "Show"} completed tasks (${done})`);
   completedToggle.setAttribute("aria-expanded", String(showCompleted));
-  clearSearch.hidden = search.value === "";
+  updateSearchLabel();
   searchStatus.hidden = !board || (!query && (!filtered || categories > 0));
   if (blockCount && query) {
     searchStatus.textContent = count + " matching tasks · " + blockCount + " calendar entries";
@@ -127,8 +129,29 @@ function resetSearch() {
   updateSearch();
 }
 
+function updateSearchLabel() {
+  clearSearch.setAttribute("aria-label", search.value ? "Clear search" : "Close search");
+}
+
+function showSearch(open, animate = true) {
+  setPanel(searchField, searchToggle, open, animate);
+  searchToggle.title = open ? "Close search" : "Search tasks";
+  searchToggle.setAttribute("aria-label", searchToggle.title);
+  if (open) {
+    closeFilters();
+    closeOpenRow?.();
+    search.focus();
+  } else {
+    resetSearch();
+    if (animate) searchToggle.focus({ preventScroll: true });
+  }
+}
+
+searchToggle.onclick = () => showSearch(searchToggle.getAttribute("aria-expanded") !== "true");
 clearSearch.onclick = () => {
+  if (!search.value) return showSearch(false);
   resetSearch();
+  search.focus();
 };
 search.oninput = () => {
   const scrolled = search.closest(".task-search").getBoundingClientRect().top <= 0;
@@ -142,11 +165,11 @@ document.addEventListener("keydown", event => {
   if (event.key === "/" && !event.target.matches("input, textarea, [contenteditable]")) {
     event.preventDefault();
     if (!calendar.hidden) showCalendar(false);
-    search.focus();
-  } else if (event.target === search && event.key === "Escape") {
+    showSearch(true);
+  } else if (event.key === "Escape" && searchToggle.getAttribute("aria-expanded") === "true" &&
+    (event.target === document.body || searchField.contains(event.target) || event.target === searchToggle)) {
     event.preventDefault();
-    if (search.value) clearSearch.click();
-    else search.blur();
+    showSearch(false);
   } else if (event.target === search && event.key === "Enter") {
     search.blur();
   }
@@ -1143,6 +1166,7 @@ function showCalendar(open, mode = false) {
   setScheduleMode(open && mode && currentList !== "day");
   closeOpenRow?.();
   calendar.hidden = !open;
+  searchToggle.hidden = open;
   document.querySelector("#list-view").hidden = open;
   viewToggle.title = open ? "Show list" : "Show calendar";
   viewToggle.setAttribute("aria-label", viewToggle.title);
@@ -1183,6 +1207,7 @@ document.querySelector("#next-month").onclick = () => moveMonth(1);
 document.querySelector("#today").onclick = () => selectDay(dayKey(new Date()));
 
 function renderCalendar() {
+  updateTodayIcons();
   if (scheduleVisible()) return renderSchedule();
   const today = dayKey(new Date());
   const date = asDay(selectedDay);
@@ -1528,7 +1553,7 @@ function renderDay() {
   }
   entries.sort((a, b) => displayOrder(a.task, b.task));
   completedToggle.hidden = true;
-  clearSearch.hidden = !search.value;
+  updateSearchLabel();
   planButton.textContent = planning ? "Done" : "Choose tasks";
   planButton.setAttribute("aria-pressed", String(planning));
   document.querySelector("#day-summary").textContent = total + (total === 1 ? " task" : " tasks") + " for today";

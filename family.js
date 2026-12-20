@@ -74,6 +74,7 @@ function clearList() {
   newCategory.textContent = "+ New category";
   newCategory.setAttribute("aria-expanded", "false");
   search.value = "";
+  showSearch(false, false);
   showCompleted = false;
   status.textContent = "";
   byId("workspace").hidden = true;
