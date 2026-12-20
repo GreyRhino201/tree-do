@@ -659,6 +659,8 @@ test("calendar shows reminders and linked tasks, prevents stale edits, and delet
   b("#blocks-fold").click();
   b("#block-list .block-row").click();
   a("#agenda .block-row").click();
+  assert.equal(a("#block-scope").value,"one");
+  select(a,"#block-scope","all");
   a("#to-minute").value = 15;
   a("#block-form").requestSubmit();
   await until(() => !a("#block-dialog").open);
@@ -666,6 +668,7 @@ test("calendar shows reminders and linked tasks, prevents stale edits, and delet
   await until(() => b("#block-error").textContent);
   assert.equal(server.data.board.blocks[0].to, 795);
   a("#agenda .block-row").click();
+  select(a,"#block-scope","all");
   a("#block-delete").click();
   await until(() => !a("#block-dialog").open);
   assert.equal(server.data.board.blocks.length, 0);
@@ -1031,4 +1034,54 @@ test("unchanged calendar refresh retains events and focus, an empty reply remove
   result = {events:[]};
   win.reloadGoogle();
   await until(() => !a(".google-block"));
+});
+
+test("one local exception and a later split retain earlier dates and independent alerts",async t=>{
+  const server=shared();
+  server.data.board.blocks=[{id:1,title:"Walk",start:"2027-01-01",end:"2027-01-31",from:540,to:600,repeat:"day",every:1,weekdays:[]}];
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  a("#open-schedule").click();
+  win.selectDay("2027-01-03");
+  a(".time-block").click();
+  select(a,"#block-scope","one");
+  a("#block-location").value="Park";
+  select(a,"#block-alerts select","custom");
+  a("#block-form").requestSubmit();
+  await until(()=>!a("#block-dialog").open);
+  const blocks=()=>server.data.board.blocks;
+  assert.equal(blocks()[1].location,"Park");
+  assert.equal(blocks()[1].alerts[0],10);
+  assert.equal(win.occursOn(blocks()[0],"2027-01-03"),false);
+  win.selectDay("2027-01-06");
+  a(".time-block").click();
+  select(a,"#block-scope","future");
+  a("#block-title").value="Run";
+  a("#block-form").requestSubmit();
+  await until(()=>!a("#block-dialog").open);
+  assert.equal(blocks()[0].end,"2027-01-05");
+  assert.equal(blocks()[2].start,"2027-01-06");
+  assert.equal(blocks()[2].title,"Run");
+});
+
+test("Google recurrence editor uses the parent dates and sends only requested changes",async t=>{
+  const server=shared();
+  let payload;
+  server.google=args=>{
+    if(args.action==="series")return {etag:"m",recurrence:["RRULE:FREQ=DAILY"],start:{date:"2027-01-01"},end:{date:"2027-01-02"}};
+    if(args.action==="update")payload=args.event;
+    return {};
+  };
+  const a=await client(t,"a",server);
+  a("#calendar").ownerDocument.defaultView.googleDetail({title:"Trip",allDay:true,start:"2027-02-01",end:"2027-02-02",
+    edit:{key:"main",id:"child",etag:"c",recurring:true}});
+  select(a,"#google-event-scope","all");
+  await until(()=>a("#google-event-start").value==="2027-01-01");
+  select(a,"#google-event-repeat","DAILY");
+  a("#google-event-every").value=2;
+  a("#google-event-location").value="London";
+  a("#google-editor").requestSubmit();
+  await until(()=>payload);
+  assert.deepEqual(payload,{id:"child",etag:"c",scope:"all",seriesTag:"m",rule:"RRULE:FREQ=DAILY;INTERVAL=2",
+    zone:Intl.DateTimeFormat().resolvedOptions().timeZone,location:"London"});
 });

@@ -904,3 +904,12 @@ main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden]
 }
 .month-colours { position: absolute; inset: auto 15% .08rem; display: flex; justify-content: center; gap: 2px; }
 .month-colours i { flex: 1; max-width: .8rem; height: 3px; border-radius: 2px; box-shadow: 0 0 0 .5px var(--surface); }
+
+.calendar-alerts, #google-event-pattern { display: grid; gap: .45rem; min-width: 0; }
+.calendar-alerts small, #google-event-hint { color: var(--secondary); font-size: .79rem; }
+.calendar-alerts .alert-row { display: grid; align-items: center; grid-template-columns: minmax(0,1.3fr) minmax(0,1fr) 2.5rem; gap: .35rem; }
+.calendar-alerts .alert-row.local { grid-template-columns: 1fr 2.5rem; }
+.calendar-alerts button { color: var(--accent); background: var(--wash); }
+#google-event-days { display: flex; padding: .2rem; background: var(--wash); border-radius: .65rem; }
+#google-event-days button { flex: 1; background: transparent; padding: .2rem; color: var(--secondary); min-height: 36px; }
+#google-event-days [aria-pressed=true] { background: var(--accent); color: var(--on-accent); }

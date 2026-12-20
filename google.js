@@ -247,6 +247,94 @@ const googleDialog = document.getElementById("google-detail");
 const googleEditor = document.getElementById("google-editor");
 const eventField = name => document.getElementById("google-event-" + name);
 let selectedEvent;
+const googleAlerts = alertEditor(eventField("alerts"));
+const scopeField = eventField("scope");
+const repeatField = eventField("repeat");
+const ruleDays = ["MO","TU","WE","TH","FR","SA","SU"];
+for (const day of ruleDays) {
+  const button = document.createElement("button");
+  button.type="button";
+  button.textContent=day[0]+day[1].toLowerCase();
+  button.onclick=()=>button.setAttribute("aria-pressed",String(button.getAttribute("aria-pressed")!=="true"));
+  eventField("days").append(button);
+}
+function showPattern() {
+  const custom = Boolean(repeatField.value && repeatField.value!=="keep");
+  for (const id of ["every","until"]) {
+    eventField(id).disabled=!custom;
+    eventField(id).closest("label").hidden=!custom;
+  }
+  eventField("days").hidden=repeatField.value!=="WEEKLY";
+  const hint=eventField("hint");
+  hint.hidden=!repeatField.value;
+  if (custom) hint.textContent="Leave Until blank to repeat indefinitely.";
+  else if (repeatField.value==="keep") {
+    const rule=selectedEvent.series.recurrence[0];
+    const unit={DAILY:"day",WEEKLY:"week",MONTHLY:"month",YEARLY:"year"}[rule.match(/FREQ=([A-Z]+)/)?.[1]];
+    const count=rule.match(/COUNT=(\d+)/)?.[1];
+    const every=eventField("every").value;
+    const days=rule.match(/BYDAY=([^;]+)/)?.[1];
+    const until=eventField("until").value;
+    hint.textContent=unit ? "Every "+(every==="1" ? unit : every+" "+unit+"s")+
+      (days ? " · "+days.split(",").join(", ") : "")+(count ? " · "+count+" times" : "")+
+      (until ? " · Until "+fullDay.format(asDay(until)) : "") : "Custom Google Calendar series";
+  }
+}
+repeatField.onchange=showPattern;
+function setPattern(draft) {
+  const series=draft.series;
+  const whole=scopeField.value==="all" && series;
+  const stamp=s=>s.date || dayKey(new Date(s.dateTime));
+  const time=s=>s.date ? "" : clockTime(new Date(s.dateTime).getHours()*60+new Date(s.dateTime).getMinutes());
+  draft.base=whole ? {start:stamp(series.start),end:series.end.date ? shiftDate(series.end.date,-1) : stamp(series.end),
+    from:time(series.start),to:time(series.end)} : draft.fields;
+  for (const name of ["start","end","from","to"]) eventField(name).value=draft.base[name];
+  draft.startInstant=whole && !draft.allDay ? new Date(series.start.dateTime) : draft.start;
+  draft.endInstant=whole && !draft.allDay ? new Date(series.end.dateTime) : draft.end;
+  eventField("pattern").hidden=Boolean(draft.edit?.recurring && scopeField.value==="one");
+  repeatField.options[0].hidden=!series || scopeField.value==="one";
+  repeatField.value=repeatField.options[0].hidden ? "" : "keep";
+  const rule=series?.recurrence[0] || "";
+  eventField("every").value=rule.match(/INTERVAL=(\d+)/)?.[1] || 1;
+  const until=rule.match(/UNTIL=(\d{4})(\d\d)(\d\d)(T\d\d)(\d\d)(\d\d)Z/);
+  eventField("until").value=until ? dayKey(new Date(until[1]+"-"+until[2]+"-"+until[3]+until[4]+":"+until[5]+":"+until[6]+"Z")) :
+    rule.match(/UNTIL=(\d{8})/)?.[1].replace(/(....)(..)(..)/,"$1-$2-$3") || "";
+  const days=rule.match(/BYDAY=([A-Z,]+)/)?.[1].split(",") || [ruleDays[weekday(draft.base.start)]];
+  [...eventField("days").children].forEach((b,i)=>b.setAttribute("aria-pressed",String(days.includes(ruleDays[i]))));
+  showPattern();
+}
+scopeField.onchange=async()=>{
+  const draft=selectedEvent;
+  eventField("error").textContent="";
+  if (scopeField.value!=="one" && !draft.series) {
+    const {id,etag,key}=draft.edit;
+    googleEditor.inert=true;
+    try {
+      draft.series=await googleRequest("series",{key,family:draft.family,event:{id,etag}});
+    } catch(e) {
+      if (draft!==selectedEvent) return;
+      scopeField.value="one";
+      eventField("error").textContent=e.message;
+    } finally { if (draft===selectedEvent) googleEditor.inert=false; }
+  }
+  if (draft===selectedEvent) setPattern(draft);
+};
+
+function editedRule(draft) {
+  const freq=repeatField.value;
+  if (!freq) return null;
+  let rule="RRULE:FREQ="+freq+";INTERVAL="+eventField("every").value;
+  if (freq==="WEEKLY") {
+    const days=[...eventField("days").children].flatMap((b,i)=>b.getAttribute("aria-pressed")==="true" ? [ruleDays[i]] : []);
+    if (!days.length) throw Error("Pick at least one weekday.");
+    rule+=";BYDAY="+days.join(",");
+  }
+  const end=eventField("until").value;
+  if (end && end<eventField("start").value) throw Error("Choose a repeat end on or after the start.");
+  if (end) rule+=";UNTIL="+(draft.allDay ? end.replaceAll("-","") :
+    new Date(end+"T23:59:59").toISOString().replace(/[-:]/g,"").replace(".000",""));
+  return rule;
+}
 
 function googleDetail(event) {
   const {edit,allDay} = event;
@@ -260,10 +348,22 @@ function googleDetail(event) {
   googleColour.reset(event);
   eventField("colour").hidden = !edit;
   selectedEvent = {edit,allDay,fields,start,end,colorId:googleColour.value,family:currentList==="family" ? familyId : null};
+  googleEditor.inert=false;
+  scopeField.closest("label").hidden=!edit?.recurring;
+  scopeField.value="one";
+  eventField("location").value=event.location || "";
+  eventField("location").readOnly=!edit;
+  eventField("location").closest("label").hidden=!edit && !event.location;
+  eventField("alerts").hidden=!edit;
+  googleAlerts.reset(true,event.reminders);
+  selectedEvent.alerts=JSON.stringify(googleAlerts.value);
+  selectedEvent.location=event.location || "";
+  setPattern(selectedEvent);
+  eventField("pattern").hidden=!edit || Boolean(edit.recurring);
   eventField("name").textContent = edit ? "Edit Google event" : event.title;
   eventField("error").textContent = "";
   eventField("note").textContent = edit ?
-    (edit.recurring ? "Only this occurrence will change. " : "") +
+    (edit.recurring ? "Choose which occurrences to change. " : "") +
     (allDay ? "All day · Includes the end date." : "Times shown in " + Intl.DateTimeFormat().resolvedOptions().timeZone + ".") :
     "Google Calendar · " + (event.when || shortDay.format(start) + " · " +
       (allDay ? "All day" : time(start) + "–" + time(end))) + " · Read-only";
@@ -299,10 +399,23 @@ async function changeGoogleEvent(remove) {
   error.textContent = "";
   const event = {id:edit.id,etag:edit.etag};
   const value = name => eventField(name).value;
+  const series=edit.recurring && scopeField.value!=="one";
+  if (series) {
+    if (!draft.series?.etag) return;
+    event.scope=scopeField.value;
+    event.seriesTag=draft.series.etag;
+  }
   if (remove) {
-    const what = edit.recurring ? "this occurrence of " : "";
+    const what = edit.recurring ? scopeField.selectedOptions[0].textContent.toLowerCase()+" of " : "";
     if (!confirm("Delete " + what + "“" + fields.title + "” from Google Calendar?")) return;
   } else {
+    if (value("location")!==draft.location) event.location=value("location").trim();
+    if (JSON.stringify(googleAlerts.value)!==draft.alerts) event.reminders=googleAlerts.value;
+    if ((series && repeatField.value!=="keep") || (!edit.recurring && repeatField.value)) {
+      try { event.rule=editedRule(draft); }
+      catch(e) { error.textContent=e.message; return; }
+      event.zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+    }
     if (value("title") !== fields.title) {
       event.title = value("title").trim();
       if (!event.title) {
@@ -310,14 +423,14 @@ async function changeGoogleEvent(remove) {
         return;
       }
     }
-    if (["start","end","from","to"].some(name => value(name)!==fields[name])) {
+    if (["start","end","from","to"].some(name => value(name)!==draft.base[name])) {
       if (allDay) {
         event.start = value("start");
         event.end = shiftDate(value("end"),1);
       } else {
         try {
-          event.start = calendarInstant(value("start"),value("from"),draft.start).toISOString();
-          event.end = calendarInstant(value("end"),value("to"),draft.end).toISOString();
+          event.start = calendarInstant(value("start"),value("from"),draft.startInstant).toISOString();
+          event.end = calendarInstant(value("end"),value("to"),draft.endInstant).toISOString();
         } catch (e) {
           error.textContent = e.message;
           return;
@@ -329,10 +442,19 @@ async function changeGoogleEvent(remove) {
       }
     }
     if (googleColour.value !== draft.colorId) event.colorId = googleColour.value || null;
-    if (!event.title && !event.start && event.colorId === undefined) {
+    if (!["title","start","colorId","location","reminders","rule"].some(key=>key in event)) {
       googleDialog.close();
       return;
     }
+  }
+  if (!remove && event.scope==="future" && value("start")<fields.start) {
+    error.textContent="The future series must start on or after the selected occurrence.";
+    return;
+  }
+  if (!remove && series) {
+    const warning=event.rule===null ? "Repetition will stop. The affected series will become a single event." :
+      "Google may reset exceptions in the affected series.";
+    if (!confirm("Change "+scopeField.selectedOptions[0].textContent.toLowerCase()+"? "+warning)) return;
   }
   saving = true;
   googleEditor.inert = true;
@@ -340,7 +462,7 @@ async function changeGoogleEvent(remove) {
     await googleRequest(remove ? "delete" : "update",{family,key:edit.key,event});
     if (draft!==selectedEvent || !googleDialog.open) return;
     googleDialog.close();
-    if (!remove && event.start && !calendar.hidden) selectedDay = value("start");
+    if (!remove && event.start && !calendar.hidden && event.scope!=="all") selectedDay = value("start");
     refreshGoogleEvents();
   } catch (e) {
     error.textContent = e.message || "Couldn’t change the Google event.";
@@ -411,12 +533,11 @@ function prepareEventForm(editing) {
 
 blockCalendar.onchange = () => {
   const google = Boolean(blockCalendar.value);
+  blockAlerts.reset(google);
   blockColour.setDefault(google ? eventForm.colour : undefined);
   document.getElementById("block-heading").textContent = google ? "New Google event" : "New time block";
   document.getElementById("block-save").textContent = google ? "Add event" : "Save";
-  document.getElementById("series-note").textContent = google ?
-    "The series includes the end date. Manage changes in Google Calendar." :
-    "Changes apply to the whole series, including its end date.";
+  document.getElementById("series-note").textContent = "The series includes the end date.";
   blockError.textContent = "";
 };
 
@@ -428,6 +549,7 @@ async function submitEvent(value) {
   if (key === "pending") return;
   if (!key) return changeBlock(value);
   const event = {
+    location:value.location,reminders:blockAlerts.value,
     title:value.title,colorId:value.colorId,date:firstOccurrence(value),from:value.from,to:value.to,
     repeat:value.repeat,every:value.every,weekdays:value.weekdays,
     until:new Date(value.end + "T23:59:59").toISOString(),

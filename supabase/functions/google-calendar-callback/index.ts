@@ -20,13 +20,16 @@ const json = (data: unknown, status = 200) => Response.json(data, { headers: cor
 type Source = { token:string };
 type Calendar = { id: string; summary: string; summaryOverride?: string; backgroundColor?: string; primary?: boolean };
 type Stamp = { dateTime?: string; date?: string; timeZone?:string };
-type EventItem = {
+type Extras = {location?:string; reminders?:{useDefault:boolean;overrides?:{method:string;minutes:number}[]}};
+type EventItem = Extras & {
+  originalStartTime?:Stamp; description?:string; transparency?:string; attendees?:unknown[];
+  conferenceData?:unknown; attachments?:unknown[]; organizer?:{self?:boolean};
   id:string; etag:string; colorId?:string; start:Stamp; end:Stamp; summary?:string; visibility?:string;
   status:string; eventType?:string; locked?:boolean; recurringEventId?:string;
   recurrence?:string[]; extendedProperties?:{ private?:{ treeDoCreator?:string } };
 };
 type Rights = { family:boolean; owner:boolean; actor:string };
-const eventFields = "id,etag,colorId,start,end,status,visibility,summary,eventType,locked,recurringEventId,recurrence,extendedProperties";
+const eventFields = "id,etag,colorId,start,end,status,visibility,summary,eventType,locked,recurringEventId,recurrence,extendedProperties,location,reminders,originalStartTime";
 function hiddenEvent(event:EventItem, rights:Rights) {
   return rights.family && ["private","confidential"].includes(event.visibility || "");
 }
@@ -94,6 +97,8 @@ async function sourceEvents(bearer:string, target:Target, timeMin:string, timeMa
       title:hide ? "Busy" : (event.summary || "Untitled event").slice(0,200),
       start:event.start.date || event.start.dateTime, end:event.end.date || event.end.dateTime,
       edit:editable(event,rights) ? {id:event.id,etag:event.etag,key:target.key,recurring:Boolean(event.recurringEventId)} : undefined,
+      location:hide ? undefined : event.location,
+      reminders:hide || !editable(event,rights) ? undefined : event.reminders,
       colorId:hide ? undefined : event.colorId, colour:target.colour
     }];
   });
@@ -105,7 +110,23 @@ function eventColor(value:unknown) {
   return value;
 }
 
-type Draft = {
+function extras(input:Extras) {
+  const clean:Extras = {};
+  if (input.location !== undefined) {
+    if (typeof input.location !== "string" || input.location.length > 1024) throw new PublicError("Check the location.");
+    clean.location = input.location.trim();
+  }
+  if (input.reminders !== undefined) {
+    const {useDefault,overrides=[]} = input.reminders;
+    if (typeof useDefault !== "boolean" || !Array.isArray(overrides) || overrides.length>5 ||
+        overrides.some(r=>!["email","popup"].includes(r.method) || !Number.isInteger(r.minutes) || r.minutes<0 || r.minutes>40320))
+      throw new PublicError("Choose up to five alerts within four weeks.");
+    clean.reminders = useDefault ? {useDefault:true} : {useDefault:false,overrides:overrides.map(({method,minutes})=>({method,minutes}))};
+  }
+  return clean;
+}
+
+type Draft = Extras & {
   colorId?:string;
   title:string; date:string; from:number; to:number; repeat:string; every:number;
   weekdays:number[]; until:string; timeZone:string; requestId:string;
@@ -146,7 +167,7 @@ async function insertEvent(bearer:string, target:Target, actor:string, draft:Dra
   const headers = {Authorization:"Bearer "+bearer,"Content-Type":"application/json"};
   const response = await fetch(endpoint+"?fields=id", {
     method:"POST", headers, redirect:"error", signal:AbortSignal.timeout(12000),
-    body:JSON.stringify({id,summary:title.trim(),start:stamp(from),end:stamp(to),
+    body:JSON.stringify({id,...extras(draft),summary:title.trim(),start:stamp(from),end:stamp(to),
       colorId:draft.colorId === undefined ? undefined : eventColor(draft.colorId),
       extendedProperties:family ? {private:{treeDoCreator:actor}} : undefined,
       recurrence:recurrence.length ? recurrence : undefined})
@@ -159,9 +180,18 @@ async function insertEvent(bearer:string, target:Target, actor:string, draft:Dra
   if (!response.ok) throw new PublicError("Google couldn’t save this event. Check calendar access and try again.");
 }
 
-type Change = { colorId?:string|null; id:string; etag:string; title?:string; start?:string; end?:string };
+type Change = Extras & { zone?:string; scope?:"one"|"future"|"all"; seriesTag?:string; rule?:string|null; colorId?:string|null; id:string; etag:string; title?:string; start?:string; end?:string };
 function eventPatch(event:EventItem, change:Change) {
-  const patch:{summary?:string;start?:Stamp;end?:Stamp;colorId?:string|null} = {};
+  const patch:Extras & {summary?:string;start?:Stamp;end?:Stamp;colorId?:string|null;recurrence?:string[]} = extras(change);
+  if (change.rule !== undefined) {
+    if (change.rule === null) patch.recurrence = [];
+    else {
+      const match = /^RRULE:FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY);INTERVAL=([1-9]\d{0,2})(?:;BYDAY=(?:MO|TU|WE|TH|FR|SA|SU)(?:,(?:MO|TU|WE|TH|FR|SA|SU)){0,6})?(?:;UNTIL=(\d{8}(?:T\d{6}Z)?))?$/.exec(change.rule);
+      if (!match || Number(match[2])>365 || (match[3] && Boolean(event.start.date)!==(match[3].length===8)))
+        throw new PublicError("Check the repeat pattern and end date.");
+      patch.recurrence = [change.rule];
+    }
+  }
   // Omit unchanged colours. Explicit null restores the calendar default.
   if (change.colorId !== undefined) patch.colorId = change.colorId === null ? null : eventColor(change.colorId);
   if (change.title !== undefined) {
@@ -182,11 +212,17 @@ function eventPatch(event:EventItem, change:Change) {
     patch.start = allDay ? {date:start} : {dateTime:start,timeZone:event.start.timeZone};
     patch.end = allDay ? {date:end} : {dateTime:end,timeZone:event.end.timeZone};
   }
+  if (change.rule && !event.start.date && !event.start.timeZone) {
+    if (!change.zone) throw new PublicError("Recurring events need a calendar time zone.");
+    new Intl.DateTimeFormat("en",{timeZone:change.zone});
+    patch.start={...(patch.start || event.start),timeZone:change.zone};
+    patch.end={...(patch.end || event.end),timeZone:change.zone};
+  }
   if (!Object.keys(patch).length) throw new PublicError("No changes to save.");
   return patch;
 }
 
-async function changeEvent(bearer:string,target:Target,rights:Rights,change:Change,remove:boolean) {
+async function changeEvent(bearer:string,target:Target,rights:Rights,change:Change,remove:boolean,inspect=false) {
   if (typeof change.id!=="string" || !/^[a-zA-Z0-9_-]{1,1100}$/.test(change.id))
     throw new PublicError("Invalid event.");
   const url = "https://www.googleapis.com/calendar/v3/"+eventURL(target)+"/"+change.id;
@@ -197,6 +233,80 @@ async function changeEvent(bearer:string,target:Target,rights:Rights,change:Chan
   const event:EventItem = await current.json();
   if (event.id!==change.id || !editable(event,rights)) throw new PublicError("This event is read-only.");
   if (event.etag!==change.etag) throw new PublicError(stale);
+  if (inspect || change.scope==="all" || change.scope==="future") {
+    const parent = event.recurringEventId;
+    if (!parent || !/^[a-zA-Z0-9_-]+$/.test(parent)) throw new PublicError("Series unavailable.");
+    const root = "https://www.googleapis.com/calendar/v3/"+eventURL(target);
+    const masterURL = root+"/"+parent;
+    const response = await fetch(masterURL+"?fields="+eventFields+",description,transparency,organizer,attendees,conferenceData,attachments",
+      {headers,redirect:"error",signal:AbortSignal.timeout(8000)});
+    if (!response.ok) throw new PublicError(stale);
+    const master:EventItem = await response.json();
+    if (master.id!==parent || !master.recurrence?.length || master.recurringEventId ||
+        !editable({...master,recurrence:undefined},rights)) throw new PublicError("This series is read-only.");
+    if (inspect) return {etag:master.etag,recurrence:master.recurrence,start:master.start,end:master.end};
+    if (change.seriesTag!==master.etag) throw new PublicError(stale);
+    const stamp = (s:Stamp) => s.date || s.dateTime!;
+    const pivot = event.originalStartTime || event.start;
+    const first = Date.parse(stamp(pivot))===Date.parse(stamp(master.start));
+    const whole = change.scope==="all" || first;
+    if (!whole && change.start && Date.parse(change.start)<Date.parse(stamp(master.start)))
+      throw new PublicError("Choose a start within the series.");
+    let created:string|undefined;
+    let createdTag:string|undefined;
+    let patch;
+    if (whole) {
+      if (!remove) patch = eventPatch(master,change);
+    } else {
+      const rule = master.recurrence[0];
+      if (master.recurrence.length!==1 || !rule.startsWith("RRULE:"))
+        throw new PublicError("Split multi-rule series in Google Calendar.");
+      let remainingRule = rule;
+      if (!remove && change.rule===undefined && /;COUNT=/.test(rule)) {
+        const occurrences = await pages<{originalStartTime:Stamp}>(bearer,eventURL(target)+"/"+parent+"/instances",{
+          fields:"nextPageToken,items(originalStartTime)",maxResults:"2500",showDeleted:"true"
+        });
+        const remaining = occurrences.filter(item=>item.originalStartTime &&
+          Date.parse(stamp(item.originalStartTime))>=Date.parse(stamp(pivot))).length;
+        if (!remaining) throw new PublicError(stale);
+        remainingRule = rule.replace(/;COUNT=\d+/,";COUNT="+remaining);
+      }
+      const until = new Date(Date.parse(stamp(pivot))-(pivot.date ? 86400000 : 1000)).toISOString()
+        .replace(/[-:]/g,"").replace(".000","").slice(0,pivot.date ? 8 : 16);
+      patch = {recurrence:[rule.replace(/;(?:UNTIL|COUNT)=[^;]+/g,"")+";UNTIL="+until]};
+      if (!remove) {
+        if (master.attendees?.length || master.attachments?.length || master.conferenceData || master.organizer?.self===false)
+          throw new PublicError("Split meetings with guests, attachments or conferences in Google Calendar.");
+        const changes = eventPatch({...event,
+          start:{...event.start,timeZone:master.start.timeZone},
+          end:{...event.end,timeZone:master.end.timeZone}},change);
+        const {summary,description,location,visibility,transparency,colorId,reminders,extendedProperties} = master;
+        const recurrence = [remainingRule];
+        const copy = {summary,description,location,visibility,transparency,colorId,reminders,recurrence,extendedProperties,
+          start:{...event.start,timeZone:master.start.timeZone},end:{...event.end,timeZone:master.end.timeZone},...changes};
+        // Insert first so a rejected edit can never truncate the existing series.
+        const future = await fetch(root+"?fields=id,etag",{method:"POST",headers:{...headers,"Content-Type":"application/json"},
+          body:JSON.stringify(copy),redirect:"error",signal:AbortSignal.timeout(12000)});
+        if (!future.ok) throw new PublicError("Google couldn’t create the future series. The original is unchanged.");
+        const data = await future.json();
+        created = data.id;
+        createdTag = data.etag;
+      }
+    }
+    const result = await fetch(masterURL,{method:remove && whole ? "DELETE" : "PATCH",
+      headers:{...headers,"If-Match":master.etag,"Content-Type":"application/json"},body:JSON.stringify(patch),
+      redirect:"error",signal:AbortSignal.timeout(10000)}).catch(()=>null);
+    if (!result) throw new PublicError("Google did not confirm the change. Check both series in Google Calendar before retrying.");
+    if (!result.ok && created && createdTag) {
+      const rollback = await fetch(root+"/"+encodeURIComponent(created),{method:"DELETE",
+        headers:{...headers,"If-Match":createdTag},redirect:"error",signal:AbortSignal.timeout(8000)}).catch(()=>null);
+      if (!rollback?.ok) throw new PublicError("The new series was created but the original could not be shortened. Check Google Calendar.");
+    }
+    if (!result.ok) throw new PublicError(stale);
+    return;
+  }
+  if (change.scope && change.scope!=="one" || event.recurringEventId && change.rule!==undefined)
+    throw new PublicError("Select the series to change repetition.");
   const result = await fetch(url,{
     method:remove ? "DELETE" : "PATCH", redirect:"error", signal:AbortSignal.timeout(10000),
     headers:{...headers,"If-Match":event.etag,"Content-Type":"application/json"},
@@ -244,7 +354,7 @@ Deno.serve(async req => {
       await rpc(actor,"link",{token:result.refresh_token});
       return json({connected:true});
     }
-    if (["events","target","create","update","delete"].includes(body.action)) {
+    if (["events","target","create","update","delete","series"].includes(body.action)) {
       const family = Boolean(body.family);
       const source = family ? await rpc(actor,"family",{family:body.family}) : await rpc(actor,"own");
       const target: Target = family ? source?.shared : source?.personal;
@@ -253,10 +363,11 @@ Deno.serve(async req => {
         const own = family ? await rpc(actor,"own") : source;
         return {actor,family,owner:Boolean(own?.owner && own.shared?.key===target.key)};
       };
-      if (["create","update","delete"].includes(body.action)) {
+      if (["create","update","delete","series"].includes(body.action)) {
         if (!target || target.key !== body.key) throw new PublicError("Calendar changed. Reopen this event before saving.");
         const bearer = await access(source);
         if (body.action!=="create") {
+          if (body.action==="series") return json(await changeEvent(bearer,target,await rights(),body.event,false,true));
           await changeEvent(bearer,target,await rights(),body.event,body.action==="delete");
           return json({changed:true});
         }

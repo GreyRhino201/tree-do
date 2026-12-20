@@ -294,7 +294,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.28</span>
+        <span class="app-version">v1.29</span>
       </footer>
     </section>
   </main>
@@ -314,12 +314,26 @@
     <h2 id="google-event-name" tabindex="-1" autofocus></h2>
     <p id="google-event-note"></p>
     <form id="google-editor">
+      <label hidden>Apply to<select id="google-event-scope"><option value="one">This event</option><option value="future">This and following</option><option value="all">Entire series</option></select></label>
       <label>Title<input id="google-event-title" type="text" maxlength="200" required></label>
       <div id="google-event-colour" class="event-colours" role="group" aria-label="Event colour"></div>
       <label>Start date<input id="google-event-start" type="date" required></label>
       <label>From<input id="google-event-from" type="time" required></label>
       <label>End date<input id="google-event-end" type="date" required></label>
       <label>To<input id="google-event-to" type="time" required></label>
+      <section id="google-event-pattern" hidden>
+        <label>Repeat<select id="google-event-repeat">
+          <option value="keep">Keep current pattern</option><option value="">Never</option>
+          <option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option>
+          <option value="MONTHLY">Monthly</option><option value="YEARLY">Yearly</option>
+        </select></label>
+        <label hidden>Every<input id="google-event-every" type="number" min="1" max="365" value="1" required></label>
+        <div id="google-event-days" role="group" aria-label="Repeat on" hidden></div>
+        <label hidden>Until<input id="google-event-until" type="date"></label>
+        <small id="google-event-hint"></small>
+      </section>
+      <label>Location<input id="google-event-location" type="text" maxlength="1024" placeholder="Add a location"></label>
+      <section id="google-event-alerts" class="calendar-alerts"></section>
       <div id="google-event-error" role="alert"></div>
       <footer>
         <button id="google-event-delete" class="quiet-button" type="button">Delete</button>
@@ -342,6 +356,7 @@
     </header>
     <form id="block-form">
       <label>Calendar<select id="block-calendar"></select></label>
+      <label hidden>Apply to<select id="block-scope"><option value="one">This event</option><option value="future">This and following</option><option value="all">Entire series</option></select></label>
       <label>Task<select id="block-task"></select></label>
       <input id="block-title" maxlength="200" required type="text" placeholder="Activity name" aria-label="Activity name">
       <div id="block-colour" class="event-colours" role="group" aria-label="Event colour"></div>
@@ -356,6 +371,8 @@
       <div id="block-days" role="group" aria-label="Repeat on"></div>
       <label id="block-until">End date<input type="date" id="block-end" max="9999-12-31"></label>
       <small id="series-note">Changes apply to the whole series, including its end date.</small>
+      <label>Location<input id="block-location" type="text" maxlength="1024" placeholder="Add a location"></label>
+      <section id="block-alerts" class="calendar-alerts"></section>
       <div id="block-error" role="alert"></div>
       <footer>
         <button id="block-delete" type="button" class="quiet-button">Delete</button>

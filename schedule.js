@@ -132,6 +132,94 @@ function colourPicker(id) {
 const blockColour = colourPicker("block-colour");
 const googleColour = colourPicker("google-event-colour");
 
+function alertEditor(host) {
+  const mode = document.createElement("select");
+  const label = document.createElement("label");
+  label.append("Alerts",mode);
+  const rows = document.createElement("div");
+  const add = document.createElement("button");
+  add.type = "button";
+  add.textContent = "+ Add alert";
+  const note = document.createElement("small");
+  host.append(label,rows,add,note);
+  let google;
+  function refresh() {
+    add.hidden = rows.hidden = mode.value !== "custom";
+    note.hidden = mode.value !== "custom";
+    add.disabled = rows.childElementCount >= 5;
+    for (const input of rows.querySelectorAll("input")) input.disabled = rows.hidden;
+  }
+  function append(minutes=10,method="popup") {
+    const row = document.createElement("div");
+    row.className = "alert-row" + (google ? "" : " local");
+    const time = document.createElement("input");
+    time.type="number";
+    time.min="0";
+    time.max="40320";
+    time.required=true;
+    time.value=minutes;
+    time.setAttribute("aria-label","Minutes before event");
+    const type = document.createElement("select");
+    type.add(new Option("Notify","popup"));
+    type.add(new Option("Email","email"));
+    type.value=method;
+    type.setAttribute("aria-label","Alert method");
+    const remove=document.createElement("button");
+    remove.type="button";
+    remove.textContent="×";
+    remove.setAttribute("aria-label","Remove alert");
+    remove.onclick=()=>{
+      row.remove();
+      if (!rows.childElementCount) mode.value="none";
+      refresh();
+    };
+    row.append(time);
+    if (google) row.append(type);
+    row.append(remove);
+    rows.append(row);
+    refresh();
+  }
+  add.onclick=()=>append();
+  mode.onchange=()=>{
+    if (mode.value==="custom" && !rows.childElementCount) append();
+    refresh();
+  };
+  return {
+    reset(external, reminders) {
+      google=external;
+      rows.replaceChildren();
+      mode.replaceChildren(new Option("None","none"), new Option("Custom","custom"));
+      if (google) mode.add(new Option("Calendar default","default"),0);
+      mode.value=google && (!reminders || reminders.useDefault) ? "default" : reminders?.overrides?.length ? "custom" : "none";
+      for (const r of reminders?.overrides || []) append(r.minutes,r.method);
+      note.textContent="Minutes before start (0 = at start). " + (google ?
+        "Sent by the connected Google account." : "Uses task reminders on each member’s device.");
+      refresh();
+    },
+    get value() {
+      if (mode.value==="default") return {useDefault:true};
+      return {useDefault:false,overrides:mode.value==="none" ? [] : [...rows.children].map(row=>({
+        method:row.querySelector("select")?.value || "popup",minutes:Number(row.querySelector("input").value)
+      }))};
+    }
+  };
+}
+const blockAlerts = alertEditor(document.getElementById("block-alerts"));
+
+// Browser focus scrolling can leave controls underneath the sticky action bar.
+for (const dialog of [blockDialog,document.getElementById("google-detail")]) {
+  dialog.addEventListener("focusin",event=>{
+    const input=event.target;
+    if (!input.matches("select,input")) return;
+    requestAnimationFrame(()=>{
+      if (!dialog.open || document.activeElement!==input) return;
+      const bottom=dialog.querySelector("footer").getBoundingClientRect().top;
+      const overlap=input.getBoundingClientRect().bottom+8-bottom;
+      if (overlap>0) dialog.scrollTop+=overlap;
+    });
+  });
+}
+
 function readBlocks(entries) {
   if (!Array.isArray(entries)) throw Error("Invalid calendar");
   const ids = new Set();
@@ -147,13 +235,16 @@ function readBlocks(entries) {
           weekdays.some(n => !Number.isInteger(n) || n < 0 || n > 6)))) throw Error("Invalid time block");
     ids.add(id);
     return { id, title, start, end, from, to, repeat, every,
+      location: typeof item.location==="string" ? item.location.slice(0,1024) : undefined,
+      alerts: Array.isArray(item.alerts) ? item.alerts.filter(n=>Number.isInteger(n) && n>=0 && n<=40320).slice(0,5) : undefined,
+      except: Array.isArray(item.except) ? item.except.filter(validDate) : undefined,
       colorId: eventColours.has(item.colorId) ? item.colorId : undefined,
       weekdays: repeat === "week" ? weekdays : [], taskId: taskId || undefined };
   });
 }
 
 function occursOn(block, key) {
-  if (key < block.start || key > block.end) return false;
+  if (block.except?.includes(key) || key < block.start || key > block.end) return false;
   if (!block.repeat) return key === block.start;
   const start = asDay(block.start);
   const date = asDay(key);
@@ -187,6 +278,7 @@ function blockRow(block, showRange) {
   button.style.borderColor = eventColour(block);
   const meta = document.createElement("small");
   const parts = [clockTime(block.from) + "–" + clockTime(block.to)];
+  if (block.location) parts.push(block.location);
   if (showRange) {
     if (block.repeat) {
       parts.push("Every " + (block.every === 1 ? block.repeat : block.every + " " + block.repeat + "s"));
@@ -196,7 +288,7 @@ function blockRow(block, showRange) {
   }
   meta.textContent = parts.join(" · ");
   button.append(meta);
-  button.onclick = () => openBlock(block);
+  button.onclick = () => openBlock(block,showRange ? firstOccurrence(block) : selectedDay);
   return button;
 }
 
@@ -537,7 +629,18 @@ const blockRepeat = blockField("repeat");
 const blockEvery = blockField("every");
 const blockDays = blockField("days");
 const blockError = blockField("error");
-let editingBlock;
+let editingBlock, occurrenceDate;
+const blockScope = blockField("scope");
+blockScope.onchange = () => {
+  const one = blockScope.value==="one";
+  blockStart.value = blockScope.value==="all" ? editingBlock.start : occurrenceDate;
+  blockRepeat.value = one ? "" : editingBlock.repeat;
+  blockEnd.value = editingBlock.end;
+  blockEvery.value = editingBlock.every;
+  selectWeekdays(editingBlock.weekdays);
+  blockRepeat.closest("label").hidden = one;
+  updateBlockFields();
+};
 
 function clockFields(prefix) {
   const hour = document.getElementById(prefix + "-hour");
@@ -603,8 +706,16 @@ blockStart.onchange = () => {
 function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : selectedDay, minute = 540) {
   if (saving || loading || currentList === "day" || !board) return;
   editingBlock = block;
+  occurrenceDate = date;
+  blockScope.closest("label").hidden = !block?.repeat;
+  // The Calendar category lists series. Dated views open the tapped occurrence.
+  blockScope.value = block?.repeat && !calendar.hidden ? "one" : "all";
+  blockScope.options[0].disabled = blockScope.options[1].disabled = Boolean(block?.repeat && !occursOn(block,date));
+  blockRepeat.closest("label").hidden = false;
+  blockField("location").value = block?.location || "";
   blockColour.reset(block);
   prepareEventForm(Boolean(block));
+  if (block) blockAlerts.reset(false,{overrides:block.alerts?.map(minutes=>({minutes}))});
   blockField("heading").textContent = block ? "Edit time block" : blockCalendar.value ? "New Google event" : "New time block";
   blockField("delete").hidden = !block;
   blockError.textContent = "";
@@ -622,13 +733,15 @@ function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : s
   blockRepeat.value = block?.repeat || "";
   blockEvery.value = block?.every || 1;
   selectWeekdays(block?.repeat === "week" ? block.weekdays : [weekday(blockStart.value)]);
-  updateBlockFields();
+  if (block?.repeat) blockScope.onchange();
+  else updateBlockFields();
   blockDialog.showModal();
   blockDialog.scrollTop = 0;
 }
 
 async function changeBlock(value) {
   const original = editingBlock;
+  const scope = blockScope.value;
   blockError.textContent = "";
   const ok = await save((tasks, categories, changed, next) => {
     const blocks = next.blocks ??= [];
@@ -636,7 +749,14 @@ async function changeBlock(value) {
     if (!original) return appendItem(blocks, value);
     const index = blocks.findIndex(item => item.id === original.id);
     requireUnchanged(JSON.stringify(blocks[index]) === JSON.stringify(original));
-    if (value) blocks[index] = { id: original.id, ...value };
+    if (original.repeat && scope==="one") {
+      requireUnchanged(occursOn(original,occurrenceDate));
+      blocks[index].except = [...(original.except || []),occurrenceDate];
+      if (value) appendItem(blocks,value);
+    } else if (original.repeat && scope==="future" && occurrenceDate>firstOccurrence(original)) {
+      blocks[index].end=shiftDate(occurrenceDate,-1);
+      if (value) appendItem(blocks,{...value,except:original.except?.filter(day=>day>=occurrenceDate)});
+    } else if (value) blocks[index] = { id: original.id, ...value, except:value.repeat ? original.except : undefined };
     else blocks.splice(index, 1);
   });
   if (!ok) {
@@ -665,12 +785,16 @@ blockForm.onsubmit = event => {
     title: blockTask.value ? blockTask.selectedOptions[0].textContent : blockTitle.value.trim(),
     taskId: Number(blockTask.value) || undefined,
     colorId: blockColour.value || undefined,
+    location:blockField("location").value.trim() || undefined,
+    alerts:blockAlerts.value.overrides?.map(r=>r.minutes),
     from: startClock.value, to: endClock.value, start: blockStart.value,
     end: repeat ? blockEnd.value : blockStart.value, repeat,
     every: repeat ? Number(blockEvery.value) : 1,
     weekdays: [...blockDays.children].flatMap((b,i) => b.getAttribute("aria-pressed") === "true" ? [i] : [])
   };
-  if (!value.title) blockError.textContent = "Enter an activity name.";
+  if (editingBlock && blockScope.value==="future" && value.start<occurrenceDate)
+    blockError.textContent="The new series cannot start before the selected occurrence.";
+  else if (!value.title) blockError.textContent = "Enter an activity name.";
   else if (value.to <= value.from) blockError.textContent = "Choose an end time after the start time.";
   else if (repeat === "week" && (!value.weekdays.length || firstOccurrence(value) > value.end))
     blockError.textContent = "Choose a weekday within the date range.";
@@ -678,7 +802,7 @@ blockForm.onsubmit = event => {
   else submitEvent(value);
 };
 blockField("delete").onclick = () => {
-  if (!saving && editingBlock && confirm(editingBlock.repeat ? "Delete the entire series?" : "Delete this time block?")) changeBlock(null);
+  if (!saving && editingBlock && confirm(editingBlock.repeat ? "Delete " + blockScope.selectedOptions[0].textContent.toLowerCase() + "?" : "Delete this time block?")) changeBlock(null);
 };
 blockField("close").onclick = blockField("cancel").onclick = () => { if (!saving) blockDialog.close(); };
 blockDialog.oncancel = event => { if (saving) event.preventDefault(); };

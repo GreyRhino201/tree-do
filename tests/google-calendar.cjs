@@ -166,3 +166,60 @@ test("Google colour patches preserve other fields, support reset and reject unkn
   assert.equal((await patch("12")).status,400);
   assert.deepEqual(writes,[{colorId:"6"},{colorId:null}]);
 });
+
+test("series access, scoped edits, alerts, split rollback and stale masters",async()=>{
+  const writes=[];
+  const master={id:"parent",etag:"m1",recurrence:["RRULE:FREQ=WEEKLY;COUNT=4"],start:{date:"2027-01-01"},end:{date:"2027-01-02"}};
+  let fail=false;
+  const send=handler((url,options)=>{
+    if(url.endsWith("/tree_do_google"))return {personal:{key:"mine",id:"cal"},token:"secret"};
+    if(!options.method)return url.includes("/parent?") ? master :
+      {id:"child",etag:"c1",recurringEventId:"parent",start:{date:"2027-01-08"},end:{date:"2027-01-09"}};
+    writes.push({url,method:options.method,body:options.body && JSON.parse(options.body),tag:options.headers["If-Match"]});
+    if(options.method==="POST")return {id:"new",etag:"n1"};
+    return new Response(null,{status:fail && options.method==="PATCH"?412:204});
+  });
+  const event={id:"child",etag:"c1",scope:"all",seriesTag:"old",location:"Gym",
+    reminders:{useDefault:false,overrides:[{method:"popup",minutes:15}]},rule:"RRULE:FREQ=DAILY;INTERVAL=2"};
+  const request={action:"update",event,key:"mine"};
+  assert.equal((await (await send({...request,action:"series"})).json()).etag,"m1");
+  assert.equal((await send(request)).status,400);
+  assert.equal(writes.length,0);
+  event.seriesTag="m1";
+  assert.equal((await send(request)).status,200);
+  assert.equal(writes[0].tag,"m1");
+  assert.deepEqual(writes[0].body,{recurrence:[event.rule],location:"Gym",reminders:event.reminders});
+  master.recurrence=["RRULE:FREQ=WEEKLY"];
+  event.scope="future";
+  fail=true;
+  assert.equal((await send(request)).status,400);
+  assert.deepEqual(writes.slice(1).map(w=>w.method),["POST","PATCH","DELETE"]);
+  assert.equal(writes[1].body.start.date,"2027-01-08");
+  assert.deepEqual(writes[2].body.recurrence,["RRULE:FREQ=WEEKLY;UNTIL=20270107"]);
+  assert.equal(writes[3].tag,"n1");
+  fail=false;
+  assert.equal((await send({...request,action:"delete"})).status,200);
+  assert.equal(writes.at(-1).method,"PATCH");
+  event.scope="one";
+  assert.equal((await send(request)).status,400);
+});
+
+test("timed future split uses the original occurrence and retains the series zone and count",async()=>{
+  const writes=[];
+  const stamp=dateTime=>({dateTime,timeZone:"Europe/Amsterdam"});
+  const send=handler((url,options)=>{
+    if(url.endsWith("/tree_do_google"))return {personal:{key:"mine",id:"cal"},token:"secret"};
+    if(url.includes("/instances?"))return {items:["2027-03-21T09:00:00+01:00","2027-03-28T09:00:00+02:00","2027-04-04T09:00:00+02:00"].map(date=>({originalStartTime:stamp(date)}))};
+    if(!options.method)return url.includes("/parent?") ?
+      {id:"parent",etag:"m",recurrence:["RRULE:FREQ=WEEKLY;COUNT=3"],start:stamp("2027-03-21T09:00:00+01:00"),end:stamp("2027-03-21T10:00:00+01:00")} :
+      {id:"child",etag:"c",recurringEventId:"parent",originalStartTime:stamp("2027-03-28T09:00:00+02:00"),
+        start:stamp("2027-03-28T11:00:00+02:00"),end:stamp("2027-03-28T12:00:00+02:00")};
+    writes.push(JSON.parse(options.body));
+    return {id:"new",etag:"n"};
+  });
+  const result=await send({action:"update",key:"mine",event:{id:"child",etag:"c",seriesTag:"m",scope:"future",title:"Class"}});
+  assert.equal(result.status,200);
+  assert.equal(writes[0].start.timeZone,"Europe/Amsterdam");
+  assert.deepEqual(writes[0].recurrence,["RRULE:FREQ=WEEKLY;COUNT=2"]);
+  assert.deepEqual(writes[1].recurrence,["RRULE:FREQ=WEEKLY;UNTIL=20270328T065959Z"]);
+});
