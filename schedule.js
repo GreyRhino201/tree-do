@@ -642,45 +642,78 @@ blockScope.onchange = () => {
   updateBlockFields();
 };
 
-function clockFields(prefix) {
-  const hour = document.getElementById(prefix + "-hour");
-  const minute = document.getElementById(prefix + "-minute");
-  for (let h = 0; h <= (prefix === "to" ? 24 : 23); h++) hour.add(new Option(padTime(h), h));
+// The same two selectors are used for every timed event. Keep an existing
+// Google minute outside the five-minute grid until a different event opens.
+function clockFields(prefix, end) {
+  const row = document.getElementById(prefix);
+  const fields = document.createElement("div");
+  function selector(unit) {
+    const select = document.createElement("select");
+    select.id = prefix + "-" + unit;
+    select.setAttribute("aria-label", (end ? "End " : "Start ") + unit);
+    return select;
+  }
+  const hour = selector("hour");
+  const minute = selector("minute");
+  fields.append(hour, " : ", minute);
+  row.append(end ? "To" : "From", fields);
+  for (let h = 0; h <= (end ? 24 : 23); h++) hour.add(new Option(padTime(h), h));
   for (let m = 0; m < 60; m += 5) minute.add(new Option(padTime(m), m));
   function update() {
-    minute.disabled = hour.value === "24";
-    if (minute.disabled) minute.value = "0";
+    hour.disabled = row.hidden;
+    minute.disabled = row.hidden || hour.value === "24";
+    if (hour.value === "24") minute.value = "0";
   }
   hour.addEventListener("change", update);
   return {
     hour, minute,
+    show(visible) {
+      row.hidden = !visible;
+      update();
+    },
     get value() { return Number(hour.value) * 60 + Number(minute.value); },
     set value(value) {
+      const m = value % 60;
+      minute.querySelector("[data-original]")?.remove();
+      if (m % 5) {
+        const original = new Option(padTime(m), m);
+        original.dataset.original = "";
+        minute.add(original, Math.ceil(m / 5));
+      }
       hour.value = Math.floor(value / 60);
-      minute.value = value % 60;
+      minute.value = m;
       update();
     }
   };
 }
-const startClock = clockFields("from");
-const endClock = clockFields("to");
-startClock.hour.onchange = startClock.minute.onchange = () => {
-  if (endClock.value <= startClock.value) endClock.value = Math.min(1440, startClock.value + 60);
-};
-for (const label of weekdayLabels) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = label;
-  button.onclick = () => button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
-  blockDays.append(button);
+
+function eventClocks(prefix, sameDay) {
+  const from = clockFields(prefix + "from", false);
+  const to = clockFields(prefix + "to", true);
+  from.hour.onchange = from.minute.onchange = () => {
+    if (sameDay() && to.value <= from.value) to.value = Math.min(1440, from.value + 60);
+  };
+  return {from, to};
 }
+const {from:startClock, to:endClock} = eventClocks("", () => true);
+
+function weekdayButtons(host) {
+  for (const label of weekdayLabels) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.onclick = () => button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+    host.append(button);
+  }
+}
+weekdayButtons(blockDays);
 
 function selectWeekdays(days) {
   [...blockDays.children].forEach((button,i) => button.setAttribute("aria-pressed", String(days.includes(i))));
 }
 
 function updateBlockFields() {
-  blockTitle.disabled = blockTitle.hidden = Boolean(blockTask.value);
+  blockTitle.disabled = blockTitle.closest("label").hidden = Boolean(blockTask.value);
   const repeat = blockRepeat.value;
   blockDays.hidden = repeat !== "week";
   blockField("interval").hidden = blockEvery.disabled = !repeat;

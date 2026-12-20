@@ -804,7 +804,8 @@ test("Google list edits use inclusive all-day dates, confirm deletion and refres
   await until(()=>a(".google-event"));
   a(".google-event").click();
   assert.equal(a("#google-event-end").value,"2099-01-03");
-  assert.equal(a("#google-event-from").disabled,true);
+  assert.equal(a("#google-event-from").hidden,true);
+  assert.equal(a("#google-event-from-hour").disabled,true);
   a("#google-event-end").value="2099-01-05";
   a("#google-editor").requestSubmit();
   await until(()=>!a("#google-detail").open && a(".google-event"));
@@ -829,8 +830,10 @@ test("Google editor uses full overnight times from the grid and hides controls f
     edit:{id:"night",key:"key",etag:"etag",recurring:true}}],"2027-01-02","2027-01-03");
   win.googleDetail(days.get("2027-01-02")[0]);
   assert.equal(a("#google-event-start").value,"2027-01-01");
-  assert.equal(a("#google-event-from").value,"23:45");
-  assert.equal(a("#google-event-to").value,"03:30");
+  assert.equal(a("#google-event-from-hour").value,"23");
+  assert.equal(a("#google-event-from-minute").value,"45");
+  assert.equal(a("#google-event-to-hour").value,"3");
+  assert.equal(a("#google-event-to-minute").value,"30");
   assert.match(a("#google-event-note").textContent,/occurrence/);
   a("#google-event-cancel").click();
   win.googleDetail({title:"Busy",allDay:true,start:"2027-01-01",end:"2027-01-02"});
@@ -881,13 +884,13 @@ test("Amsterdam edits reject skipped times and preserve the second autumn hour",
   const win=a("#calendar").ownerDocument.defaultView;
   const edit={key:"home",id:"night",etag:"tag"};
   win.googleDetail({title:"Night",edit,start:"2026-03-29T00:30:00Z",end:"2026-03-29T02:00:00Z"});
-  a("#google-event-from").value="02:30";
+  select(a,"#google-event-from-hour","2");
   a("#google-editor").requestSubmit();
   assert.match(a("#google-event-error").textContent,/doesn’t exist/);
   assert.equal(changes.length,0);
   a("#google-event-cancel").click();
   win.googleDetail({title:"Night",edit,start:"2026-10-25T01:30:25Z",end:"2026-10-25T02:00:00Z"});
-  a("#google-event-to").value="03:30";
+  select(a,"#google-event-to-minute","30");
   a("#google-editor").requestSubmit();
   await until(()=>changes.length);
   assert.equal(changes[0].start,"2026-10-25T01:30:25.000Z");
@@ -1084,4 +1087,44 @@ test("Google recurrence editor uses the parent dates and sends only requested ch
   await until(()=>payload);
   assert.deepEqual(payload,{id:"child",etag:"c",scope:"all",seriesTag:"m",rule:"RRULE:FREQ=DAILY;INTERVAL=2",
     zone:Intl.DateTimeFormat().resolvedOptions().timeZone,location:"London"});
+});
+
+test("event clocks share options, retain off-grid minutes and save midnight on the following day", async t=>{
+  const server=shared(), changes=[];
+  server.google=args=>{
+    if (args.action==="update") changes.push(args.event);
+    return {};
+  };
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  const edit={key:"home",id:"night",etag:"tag"};
+  const open=(start,end)=>win.googleDetail({title:"Night",edit,start,end});
+  const options=id=>Array.from(a("#"+id).options,o=>o.textContent);
+  open("2027-01-03T09:07:00","2027-01-03T10:13:00");
+  assert.equal(a("#google-event-from-minute").value,"7");
+  assert.equal(a("#google-event-to-minute").value,"13");
+  select(a,"#google-event-to-hour","24");
+  assert.equal(a("#google-event-to-minute").disabled,true);
+  a("#google-editor").requestSubmit();
+  await until(()=>changes.length);
+  assert.equal(changes[0].start,new Date("2027-01-03T09:07:00").toISOString());
+  assert.equal(changes[0].end,new Date("2027-01-04T00:00:00").toISOString());
+  open("2027-01-03T09:00:00","2027-01-04T00:00:00");
+  for (const field of ["from-hour","from-minute","to-hour","to-minute"]) {
+    assert.deepEqual(options("google-event-"+field),options(field));
+  }
+  assert.equal(a("#google-event-end").value,"2027-01-03");
+  assert.equal(a("#google-event-to-hour").value,"24");
+  a("#google-event-title").value="New name";
+  a("#google-editor").requestSubmit();
+  await until(()=>changes.length===2);
+  assert.equal(changes[1].start,undefined);
+  assert.equal(changes[1].end,undefined);
+  open("2027-01-03T21:00:00","2027-01-04T03:00:00");
+  select(a,"#google-event-from-hour","22");
+  assert.equal(a("#google-event-to-hour").value,"3");
+  a("#google-event-close").click();
+  open("2027-01-03T09:00:00","2027-01-03T10:00:00");
+  select(a,"#google-event-from-hour","12");
+  assert.equal(a("#google-event-to-hour").value,"13");
 });

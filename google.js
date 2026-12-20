@@ -251,14 +251,15 @@ const googleAlerts = alertEditor(eventField("alerts"));
 const scopeField = eventField("scope");
 const repeatField = eventField("repeat");
 const ruleDays = ["MO","TU","WE","TH","FR","SA","SU"];
-for (const day of ruleDays) {
-  const button = document.createElement("button");
-  button.type="button";
-  button.textContent=day[0]+day[1].toLowerCase();
-  button.onclick=()=>button.setAttribute("aria-pressed",String(button.getAttribute("aria-pressed")!=="true"));
-  eventField("days").append(button);
+weekdayButtons(eventField("days"));
+const googleClocks = eventClocks("google-event-", () => eventField("start").value === eventField("end").value);
+function updateGoogleUnit() {
+  const unit = {DAILY:"day", WEEKLY:"week", MONTHLY:"month", YEARLY:"year"}[repeatField.value];
+  eventField("unit").textContent = unit ? unit + (eventField("every").value === "1" ? "" : "s") : "";
 }
+eventField("every").oninput = updateGoogleUnit;
 function showPattern() {
+  updateGoogleUnit();
   const custom = Boolean(repeatField.value && repeatField.value!=="keep");
   for (const id of ["every","until"]) {
     eventField(id).disabled=!custom;
@@ -280,7 +281,10 @@ function showPattern() {
       (until ? " · Until "+fullDay.format(asDay(until)) : "") : "Custom Google Calendar series";
   }
 }
-repeatField.onchange=showPattern;
+repeatField.onchange=()=>{
+  showPattern();
+  if (!eventField("until").disabled) eventField("until").scrollIntoView?.({block:"nearest"});
+};
 function setPattern(draft) {
   const series=draft.series;
   const whole=scopeField.value==="all" && series;
@@ -288,7 +292,22 @@ function setPattern(draft) {
   const time=s=>s.date ? "" : clockTime(new Date(s.dateTime).getHours()*60+new Date(s.dateTime).getMinutes());
   draft.base=whole ? {start:stamp(series.start),end:series.end.date ? shiftDate(series.end.date,-1) : stamp(series.end),
     from:time(series.start),to:time(series.end)} : draft.fields;
-  for (const name of ["start","end","from","to"]) eventField(name).value=draft.base[name];
+  if (!draft.allDay && draft.base.to==="00:00" && draft.base.end>draft.base.start) {
+    draft.base={...draft.base,end:shiftDate(draft.base.end,-1),to:"24:00"};
+  }
+  for (const name of ["start","end"]) {
+    const input=eventField(name);
+    input.value=draft.edit ? draft.base[name] : "";
+    input.closest("label").hidden=input.disabled=!draft.edit;
+  }
+  for (const name of ["from","to"]) {
+    const clock=googleClocks[name];
+    clock.show(Boolean(draft.edit && !draft.allDay));
+    if (draft.edit && !draft.allDay) {
+      const [hour,minute]=draft.base[name].split(":").map(Number);
+      clock.value=hour*60+minute;
+    }
+  }
   draft.startInstant=whole && !draft.allDay ? new Date(series.start.dateTime) : draft.start;
   draft.endInstant=whole && !draft.allDay ? new Date(series.end.dateTime) : draft.end;
   eventField("pattern").hidden=Boolean(draft.edit?.recurring && scopeField.value==="one");
@@ -349,6 +368,8 @@ function googleDetail(event) {
   eventField("colour").hidden = !edit;
   selectedEvent = {edit,allDay,fields,start,end,colorId:googleColour.value,family:currentList==="family" ? familyId : null};
   googleEditor.inert=false;
+  eventField("title").value=edit ? fields.title : "";
+  eventField("title").closest("label").hidden=eventField("title").disabled=!edit;
   scopeField.closest("label").hidden=!edit?.recurring;
   scopeField.value="one";
   eventField("location").value=event.location || "";
@@ -367,12 +388,6 @@ function googleDetail(event) {
     (allDay ? "All day · Includes the end date." : "Times shown in " + Intl.DateTimeFormat().resolvedOptions().timeZone + ".") :
     "Google Calendar · " + (event.when || shortDay.format(start) + " · " +
       (allDay ? "All day" : time(start) + "–" + time(end))) + " · Read-only";
-  for (const [name,value] of Object.entries(fields)) {
-    const input = eventField(name);
-    input.value = edit ? value : "";
-    input.disabled = !edit || (allDay && input.type==="time");
-    input.closest("label").hidden = input.disabled;
-  }
   eventField("save").hidden = eventField("delete").hidden = !edit;
   eventField("cancel").textContent = edit ? "Cancel" : "Close";
   googleDialog.showModal();
@@ -398,7 +413,7 @@ async function changeGoogleEvent(remove) {
   const error = eventField("error");
   error.textContent = "";
   const event = {id:edit.id,etag:edit.etag};
-  const value = name => eventField(name).value;
+  const value = name => googleClocks[name] ? (allDay ? "" : clockTime(googleClocks[name].value)) : eventField(name).value;
   const series=edit.recurring && scopeField.value!=="one";
   if (series) {
     if (!draft.series?.etag) return;
@@ -430,7 +445,9 @@ async function changeGoogleEvent(remove) {
       } else {
         try {
           event.start = calendarInstant(value("start"),value("from"),draft.startInstant).toISOString();
-          event.end = calendarInstant(value("end"),value("to"),draft.endInstant).toISOString();
+          const midnight = value("to")==="24:00";
+          const endDay = midnight ? shiftDate(value("end"),1) : value("end");
+          event.end = calendarInstant(endDay,midnight ? "00:00" : value("to"),draft.endInstant).toISOString();
         } catch (e) {
           error.textContent = e.message;
           return;
@@ -474,7 +491,7 @@ async function changeGoogleEvent(remove) {
 }
 googleEditor.onsubmit = e => { e.preventDefault(); changeGoogleEvent(false); };
 eventField("delete").onclick = () => changeGoogleEvent(true);
-eventField("cancel").onclick = () => { if (!saving) googleDialog.close(); };
+eventField("close").onclick = eventField("cancel").onclick = () => { if (!saving) googleDialog.close(); };
 googleDialog.oncancel = e => { if (saving) e.preventDefault(); };
 googleDialog.onclose = () => {
   if (!googleDialog.open) {

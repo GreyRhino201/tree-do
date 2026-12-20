@@ -294,7 +294,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.29</span>
+        <span class="app-version">v1.30</span>
       </footer>
     </section>
   </main>
@@ -311,25 +311,28 @@
     </header>
   </dialog>
   <dialog id="google-detail" aria-labelledby="google-event-name">
-    <h2 id="google-event-name" tabindex="-1" autofocus></h2>
+    <header>
+      <h2 id="google-event-name" tabindex="-1" autofocus></h2>
+      <button id="google-event-close" type="button" class="quiet-button" aria-label="Close">×</button>
+    </header>
     <p id="google-event-note"></p>
     <form id="google-editor">
       <label hidden>Apply to<select id="google-event-scope"><option value="one">This event</option><option value="future">This and following</option><option value="all">Entire series</option></select></label>
-      <label>Title<input id="google-event-title" type="text" maxlength="200" required></label>
+      <label>Title<input id="google-event-title" type="text" maxlength="200" placeholder="Activity name" required></label>
       <div id="google-event-colour" class="event-colours" role="group" aria-label="Event colour"></div>
-      <label>Start date<input id="google-event-start" type="date" required></label>
-      <label>From<input id="google-event-from" type="time" required></label>
-      <label>End date<input id="google-event-end" type="date" required></label>
-      <label>To<input id="google-event-to" type="time" required></label>
+      <label>Start date<input id="google-event-start" type="date" min="0001-01-01" max="9999-12-31" required></label>
+      <label>End date<input id="google-event-end" type="date" min="0001-01-01" max="9999-12-31" required></label>
+      <div class="clock-row" id="google-event-from"></div>
+      <div class="clock-row" id="google-event-to"></div>
       <section id="google-event-pattern" hidden>
         <label>Repeat<select id="google-event-repeat">
           <option value="keep">Keep current pattern</option><option value="">Never</option>
           <option value="DAILY">Daily</option><option value="WEEKLY">Weekly</option>
           <option value="MONTHLY">Monthly</option><option value="YEARLY">Yearly</option>
         </select></label>
-        <label hidden>Every<input id="google-event-every" type="number" min="1" max="365" value="1" required></label>
+        <label hidden>Every <span><input id="google-event-every" type="number" min="1" max="365" value="1" required> <span id="google-event-unit"></span></span></label>
         <div id="google-event-days" role="group" aria-label="Repeat on" hidden></div>
-        <label hidden>Until<input id="google-event-until" type="date"></label>
+        <label hidden>Until<input id="google-event-until" type="date" max="9999-12-31"></label>
         <small id="google-event-hint"></small>
       </section>
       <label>Location<input id="google-event-location" type="text" maxlength="1024" placeholder="Add a location"></label>
@@ -358,18 +361,18 @@
       <label>Calendar<select id="block-calendar"></select></label>
       <label hidden>Apply to<select id="block-scope"><option value="one">This event</option><option value="future">This and following</option><option value="all">Entire series</option></select></label>
       <label>Task<select id="block-task"></select></label>
-      <input id="block-title" maxlength="200" required type="text" placeholder="Activity name" aria-label="Activity name">
+      <label>Title<input id="block-title" maxlength="200" required type="text" placeholder="Activity name"></label>
       <div id="block-colour" class="event-colours" role="group" aria-label="Event colour"></div>
       <label>Start date<input type="date" id="block-start" min="0001-01-01" max="9999-12-31" required></label>
-      <div class="clock-row">From <div><select id="from-hour" aria-label="Start hour"></select> : <select id="from-minute" aria-label="Start minute"></select></div></div>
-      <div class="clock-row">To <div><select id="to-hour" aria-label="End hour"></select> : <select id="to-minute" aria-label="End minute"></select></div></div>
+      <div class="clock-row" id="from"></div>
+      <div class="clock-row" id="to"></div>
       <label>Repeat<select id="block-repeat">
         <option value="">Never</option><option value="day">Daily</option><option value="week">Weekly</option>
         <option value="month">Monthly</option><option value="year">Yearly</option>
       </select></label>
       <label id="block-interval">Every <span><input id="block-every" type="number" min="1" max="365" value="1" required> <span id="block-unit"></span></span></label>
       <div id="block-days" role="group" aria-label="Repeat on"></div>
-      <label id="block-until">End date<input type="date" id="block-end" max="9999-12-31"></label>
+      <label id="block-until">Until<input type="date" id="block-end" max="9999-12-31"></label>
       <small id="series-note">Changes apply to the whole series, including its end date.</small>
       <label>Location<input id="block-location" type="text" maxlength="1024" placeholder="Add a location"></label>
       <section id="block-alerts" class="calendar-alerts"></section>
