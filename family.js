@@ -12,7 +12,7 @@ const appUrl = new URL("./", location.href).href;
 const notice = byId("connection");
 const loadStatus = byId("load-status");
 let currentList = "personal";
-// In My Day, board remains the private list. Keep the shared snapshot separate.
+// In For Me, board remains the private list. Keep the shared snapshot separate.
 let dayFamily;
 function sourceBoard(scope) {
   return currentList === "day" && scope === "family" ? dayFamily.board : board;
@@ -49,6 +49,7 @@ async function rpc(scope, body = {}) {
   });
   if (response.status === 409 && body.payload) throw new RevisionConflict();
   if (!response.ok) {
+    if (response.status===422) throw Error("That colour is already taken. Choose another colour.");
     if (response.status === 401) throw Error("Your session expired. Sign out and sign in again.");
     if (response.status === 403) throw Error("Access denied. Refresh your list.");
     throw Error("Couldn’t update Tree Do. Check your connection or invitation and retry.");
@@ -69,6 +70,10 @@ function clearList() {
   members = [];
   dayFamily = undefined;
   planning = false;
+  dayPerson = "";
+  byId("day-people").hidden = true;
+  byId("day-people").replaceChildren();
+  resetForMe();
   resetFilters();
   closeTaskDialog();
   resetSchedule();
@@ -111,7 +116,8 @@ function displayFamily(data) {
   byId("family-title").textContent = "Family · " + data.name;
   settingsFamily = data.id;
   const roster = familyMembers(data);
-  byId("icons").replaceChildren(...roster.map(person => iconEditor(person, data.owner, data.id)));
+  byId("icons").replaceChildren(...roster.map(person => iconEditor(person, data.owner, data.id, roster)));
+  if (data.owner) byId("icons").append(iconEditor(null,true,data.id,roster));
   const people = byId("people");
   people.replaceChildren();
   for (const person of data.people || []) {
@@ -156,12 +162,13 @@ async function loadList(scope, params = {}, background = false, navigate = false
     const changed = switching || !board || data.id !== familyId || data.revision !== revision ||
       shared?.revision !== dayFamily?.revision || shared?.id !== dayFamily?.id ||
       JSON.stringify(roster) !== JSON.stringify(members);
+    if (!settingsOpen && scope==="personal") loadCalendarColumns();
     if (background && !changed) return;
     // Keep editors intact. Saving will pick up the newer revision.
     if (background && board && data.board && hasDraft()) return;
-    const next = data.board && validateBoard(data.board);
+    const next = data.board && (scope==="family" ? familyBoard(data.board) : validateBoard(data.board));
     const nextFamily = shared?.board ? { id: shared.id, revision: shared.revision,
-      board: validateBoard(shared.board) } : undefined;
+      board: familyBoard(shared.board) } : undefined;
     if (discard || switching || !data.board || data.id !== familyId) clearList();
     dayFamily = nextFamily;
     currentList = scope;
@@ -184,7 +191,8 @@ async function loadList(scope, params = {}, background = false, navigate = false
     familyId = data.id;
     revision = data.revision;
     board = next;
-    byId("list-title").textContent = scope === "day" ? "My Day" : data.name || "Personal";
+    applyCalendarColumns();
+    byId("list-title").textContent = scope === "day" ? "For Me" : data.name || "Personal";
     byId("day-tools").hidden = scope !== "day";
     viewToggle.hidden = newCategory.hidden = scope === "day";
     add.title = scope === "day" ? "New personal task" : scheduleVisible() ? "Add time block" : "New task";
@@ -231,7 +239,7 @@ async function saveBoard(operation, undo, scope) {
       if (!latest.board || latest.id !== target) throw Error("List access changed. Refresh your list.");
       expected = latest.revision;
       if (expected !== initialRevision) {
-        base = validateBoard(latest.board);
+        base = scope==="family" ? familyBoard(latest.board) : validateBoard(latest.board);
       }
     }
 
@@ -254,6 +262,7 @@ async function saveBoard(operation, undo, scope) {
     if (undo) Object.assign(undo, { before: base.tasks, scope });
     if (scope === "family") {
       members = familyMembers(result);
+      applyCalendarColumns();
       configureFilters();
     }
     if (sharedDay) dayFamily = { id: target, revision: result.revision, board: payload };
@@ -366,7 +375,7 @@ auth.onAuthStateChange((event, session) => {
     }
   }
   userId = session?.user.id;
-  loadCalendarColumns();
+  resetCalendarColumns();
   loadStatus.hidden = !userId;
   byId("account").hidden = Boolean(userId);
   byId("login").hidden = Boolean(userId);
@@ -382,11 +391,20 @@ auth.onAuthStateChange((event, session) => {
 });
 
 function refreshVisible() {
-  if (!settingsOpen && userId && board && !document.hidden && !saving && !loading) loadList(currentList, {}, true);
+  if (!settingsOpen && userId && board && !document.hidden && !saving && !loading) {
+    refreshForMe();
+    loadList(currentList, {}, true);
+  }
 }
 setInterval(refreshVisible, 30000);
 document.addEventListener("visibilitychange", refreshVisible);
 window.addEventListener("online", refreshVisible);
+
+function familyBoard(data) {
+  const result = validateBoard(data);
+  if (!result.categories.some(isChores)) appendItem(result.categories,{name:"Chores"});
+  return result;
+}
 
 function familyMembers(data) {
   return (data.members || []).map(person => ({
@@ -394,50 +412,125 @@ function familyMembers(data) {
   }));
 }
 
-function iconEditor(person, owner, target) {
+function iconEditor(person, owner, target, roster) {
+  const adding = !person;
+  const profile = adding || person.profile;
+  const card = document.createElement("details");
+  const heading = document.createElement("summary");
   const editor = document.createElement("form");
   editor.className = "icon-editor";
-  const name = document.createElement("strong");
-  name.textContent = person.id === userId ? "Your icon" : person.email || "Family member";
-  let preview = memberIcon(person);
-  editor.append(name, preview);
-  if (!owner && person.id !== userId) return editor;
+  const name = document.createElement("span");
+  name.textContent = adding ? "+ Add person without a login" :
+    person.id===userId ? "Your icon" : person.name || person.email || "Family member";
+  let preview = memberIcon(person || {letter:"+",colour:"#34664f"});
+  if (!adding) heading.append(preview);
+  heading.append(name);
+  if (!owner && person.id!==userId) {
+    const row = document.createElement("div");
+    row.className = "profile-readonly";
+    row.append(...heading.childNodes);
+    return row;
+  }
+  card.append(heading,editor);
+  const fullName = document.createElement("input");
+  if (profile) {
+    fullName.className = "profile-name";
+    fullName.required = true;
+    fullName.maxLength = 40;
+    fullName.placeholder = "Name";
+    fullName.setAttribute("aria-label","Name");
+    fullName.value = person?.name || "";
+    editor.append(fullName);
+  }
   const letter = document.createElement("input");
   letter.type = "text";
   letter.maxLength = 1;
   letter.required = true;
   letter.pattern = "[A-Za-z]";
-  letter.value = person.letter;
-  letter.setAttribute("aria-label", "Icon letter");
-  const colour = document.createElement("input");
-  colour.type = "color";
-  colour.value = person.colour;
-  colour.setAttribute("aria-label", "Icon colour");
+  letter.placeholder = "A";
+  letter.value = person?.letter || "";
+  letter.setAttribute("aria-label","Icon letter");
+  editor.append(letter);
+  if (adding) {
+    editor.prepend(preview);
+    let custom = false;
+    letter.oninput = ()=>{ custom = Boolean(letter.value); };
+    fullName.oninput = ()=>{
+      if (!custom) letter.value = normalize(fullName.value.trim()).charAt(0).toUpperCase();
+    };
+  }
+  const palette = document.createElement("div");
+  palette.className = "event-colours";
+  palette.setAttribute("role","group");
+  palette.setAttribute("aria-label","Calendar colour");
+  const choices = document.createElement("div");
+  const colourName = document.createElement("small");
+  palette.append(choices,colourName);
+  let selected = person?.colorId || "";
   const submit = document.createElement("button");
-  submit.textContent = "Save";
-  editor.append(letter, colour, submit);
-  editor.oninput = () => {
-    const next = memberIcon({ letter: letter.value.toUpperCase(), colour: colour.value });
+  submit.textContent = adding ? "Add person" : "Save";
+  const error = document.createElement("small");
+  error.setAttribute("role","alert");
+  function update() {
+    const colour = selected ? eventColours.get(selected)[1] : "#34664f";
+    const next = memberIcon({letter:letter.value.toUpperCase() || "?",colour});
     preview.replaceWith(next);
     preview = next;
-    submit.textContent = "Save";
-  };
-  editor.onsubmit = async event => {
-    event.preventDefault();
-    submit.disabled = true;
-    try {
-      const data = await rpc("family", { action: "icon", target, label: person.id,
-        payload: { letter: letter.value.toUpperCase(), colour: colour.value } });
-      if (target === familyId && currentList === "family") {
-        members = familyMembers(data);
-        configureFilters();
-        if (!hasDraft()) render();
+    for (const button of choices.children) button.setAttribute("aria-pressed",String(button.value===selected));
+    colourName.textContent = selected ? eventColours.get(selected)[0] : "No calendar colour";
+  }
+  if (owner) {
+    for (const key of eventColours.keys()) {
+      const button = eventSwatch(key);
+      const used = key && roster.find(p=>p.id!==person?.id && p.colour.toLowerCase()===eventColours.get(key)[1]);
+      if (!key) button.title = "No calendar colour";
+      if (used) {
+        button.disabled = true;
+        button.title += " · "+memberName(used);
       }
-      submit.textContent = "Saved";
-    } catch (error) { showFailure(error); }
-    finally { submit.disabled = false; }
+      button.setAttribute("aria-label",button.title);
+      button.onclick = ()=>{selected=key; update();};
+      choices.append(button);
+    }
+    editor.append(palette);
+  }
+  editor.oninput = update;
+  update();
+  async function change(action,payload) {
+    if (editor.inert) return;
+    editor.inert = true;
+    error.textContent = "";
+    try {
+      const data = await rpc("family",{action,target,label:person?.id,payload});
+      if (!settingsOpen || target!==settingsFamily) return;
+      displayFamily(data);
+      if (currentList==="family" && target===familyId || currentList==="day" && target===dayFamily?.id) {
+        members = familyMembers(data);
+        applyCalendarColumns();
+        if (action==="remove_person") await loadList(currentList);
+        else render();
+      }
+    } catch (e) { error.textContent = e.message; }
+    finally { editor.inert = false; }
+  }
+  editor.onsubmit = event=>{
+    event.preventDefault();
+    if (profile && !fullName.value.trim()) { error.textContent = "Enter a name."; return; }
+    const payload = {letter:letter.value.toUpperCase()};
+    if (profile) payload.name = fullName.value.trim();
+    if (owner) payload.colour = selected ? eventColours.get(selected)[1] : null;
+    change(adding ? "add_person" : profile ? "edit_person" : "icon",payload);
   };
-  return editor;
+  editor.append(submit);
+  if (profile && !adding) {
+    const remove = actionButton("Remove",()=>{
+      if (confirm("Remove "+person.name+" from assignments and rotations? Their tasks will be kept.")) change("remove_person");
+    });
+    remove.className = "quiet-button";
+    editor.append(remove);
+  }
+  editor.append(error);
+  return card;
 }
 
 function displaySetup(data) {
@@ -468,6 +561,8 @@ async function openSettings(existing) {
     setPanel(panel, toggle, Boolean(existing && panel.id === "family-panel"));
   }
   if (window.scrollY) window.scrollTo(0, 0);
+  showColumnEditor();
+  loadCalendarColumns();
   loadPushSettings();
   try {
     const data = existing || await rpc("family");
@@ -485,6 +580,7 @@ function closeSettings() {
   settingsOpen = false;
   if (!calendar.hidden && (!googlePeriod || googlePeriod.stale)) reloadGoogle();
   if (calendar.hidden && board && currentList !== "day") filterTasks();
+  if (currentList==="day" && board) refreshForMe(true);
   byId("settings-page").hidden = true;
   updateTabs();
   byId("workspace").hidden = !board;

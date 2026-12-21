@@ -442,9 +442,16 @@ main { position: relative; }
 #mine { width: 1.2rem; height: 1.2rem; min-height: 0; accent-color: var(--accent); }
 #day-tools { color: var(--secondary); font-size: .85rem; padding-left: .35rem; }
 #plan-day { font-weight: 600; }
-#tasks > ul { margin: 0; }
-#tasks > ul .task-content { border-radius: .5rem; padding: .3rem .4rem .3rem 0; }
-#tasks > ul .task-title small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: .76rem; color: var(--secondary); margin-top: .12rem; }
+#day-people { display: flex; gap: .3rem; overflow-x: auto; padding: .2rem 0; }
+#day-people button { display: flex; align-items: center; gap: .35rem; padding: .25rem .55rem; min-height: 38px; white-space: nowrap; background: transparent; color: var(--secondary); font-size: .86rem; }
+#day-people button[aria-pressed=true] { background: var(--wash); color: var(--accent); font-weight: 600; }
+#day-people .member-icon { margin: 0; }
+#tasks > ul, .for-me ul { margin: 0; }
+.for-me .category-heading h2, .for-me .category-fold { width: 100%; }
+.for-me .category-fold small { font-weight: 400; }
+.for-note { display: block; padding: .4rem .5rem .7rem 1.5rem; color: var(--secondary); }
+#tasks > ul .task-content, .for-me .task-content { border-radius: .5rem; padding: .3rem .4rem .3rem 0; }
+#tasks > ul .task-title small, .for-me .task-title small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: .76rem; color: var(--secondary); margin-top: .12rem; }
 .day-pick { flex: 0 0 42px; font-size: 1.25rem; }
 .priority {
   min-width: 1.35rem;
@@ -661,7 +668,25 @@ main { position: relative; }
 .finished-by::after { content: "✓"; position: absolute; bottom: -.25rem; right: -.2rem; background: var(--surface); color: var(--accent); border-radius: .2rem; }
 #family .icon-editor { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin: .5rem 0; }
 #family .icon-editor input { flex: 0 0 44px; width: 44px; text-align: center; padding: .25rem; }
-#family .icon-editor strong { flex: 1 0 100%; overflow-wrap: anywhere; font-weight: 500; }
+#icons details { border-bottom: 1px solid var(--rule); }
+#icons summary, #icons .profile-readonly { display: flex; align-items: center; min-height: 44px; gap: .55rem; overflow-wrap: anywhere; }
+#icons summary { color: var(--accent); cursor: pointer; }
+#icons summary::after { content: "⌄"; margin-left: auto; }
+#icons details[open] summary::after { transform: rotate(180deg); }
+#family .icon-editor .profile-name { flex: 1; min-width: 6rem; text-align: left; }
+#family .icon-editor .event-colours { display: block; width: 100%; }
+#family .icon-editor .event-colours button:disabled { opacity: .25; }
+#family .icon-editor [role=alert] { color: var(--error); }
+#family .icon-editor [role=alert]:empty { display: none; }
+.event-colours[data-family=true] button { isolation: isolate; font-weight: 650; font-size: .82rem; }
+.event-colours[data-family=true] button::before { position: absolute; z-index: -1; }
+.event-colours[data-family=true] button:not(:empty)::after { right: 0; top: 0; }
+#schedule-head .colour-heading .member-icon { display: inline-grid; vertical-align: middle; width: 1.25rem; height: 1.25rem; margin-right: .25rem; font-size: .76rem; }
+.rotate-choice, .rotation-order { grid-column: 3; text-align: left; }
+.rotate-choice { justify-self: start; font-size: .85rem; padding: .3rem .6rem; min-height: 34px; background: var(--wash); }
+.rotate-choice[aria-pressed=true] { color: var(--on-accent); background: var(--accent); }
+.rotate-choice[aria-pressed=true]::before { content: "✓ "; }
+.rotation-order { color: var(--secondary); overflow-wrap: anywhere; }
 #notifications input[type=time] {
   flex: 1; min-width: 0; width: 0; font-size: 1rem; border-radius: .45rem; border: 1px solid var(--border);
   color: var(--text); background: var(--surface); min-height: 40px; padding: .3rem;
@@ -895,7 +920,7 @@ main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden]
 #block-list .calendar-note { font-size: .79rem; color: var(--secondary); margin: .25rem .25rem .45rem; }
 
 .event-colours { display: grid; grid-template-columns: 5.4rem minmax(0,1fr); align-items: center; font-size: .88rem; }
-.event-colours small { display: block; color: var(--secondary); margin-top: .15rem; }
+.event-colours small { display: block; color: var(--secondary); margin-top: .15rem; overflow-wrap: anywhere; }
 .event-colours > div { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: .12rem; }
 .event-colours button {
   position: relative; display: grid; place-items: center; min-height: 36px;
@@ -954,9 +979,9 @@ main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden]
 #schedule-head .colour-heading {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline: .3rem;
 }
-.colour-heading span { display: flex; gap: 2px; height: 3px; margin-top: .25rem; border-radius: 2px; overflow: hidden; }
+.colour-heading > span:not(.member-icon) { display: flex; gap: 2px; height: 3px; margin-top: .25rem; border-radius: 2px; overflow: hidden; }
 .colour-heading i { flex: 1; }
-.colour-heading span:empty { background: var(--rule); }
+.colour-heading > span:empty { background: var(--rule); }
 @media (max-height: 480px) and (min-width: 540px) {
   #calendar:has(#schedule:not([hidden])):has(#google-message:empty) #calendar-modes:has(#colour-mode:not([hidden])) { width: 13rem; }
   #google-message:empty ~ #calendar-modes:has(#colour-mode:not([hidden])) + #schedule .month-nav { margin-left: 13.5rem; }

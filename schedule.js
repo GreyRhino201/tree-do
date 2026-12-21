@@ -135,7 +135,9 @@ function colourPicker(id) {
   let value;
   function select(key) {
     value = eventColours.has(key) ? key : "";
-    name.textContent = eventColours.get(value)[0];
+    const people = host.dataset.family==="true" ? members : [];
+    const assigned = people.find(p=>p.colorId && p.colorId===value);
+    name.textContent = assigned ? assigned.name || (assigned.id===userId ? "Me" : assigned.letter) : eventColours.get(value)[0];
     for (const button of options.children) button.setAttribute("aria-pressed",String(button.value===value));
   }
   for (const key of eventColours.keys()) {
@@ -145,10 +147,20 @@ function colourPicker(id) {
   }
   return {
     get value() { return value; },
+    select,
     setDefault(colour) {
       options.firstChild.style.setProperty("--swatch",colour || "var(--accent)");
     },
-    reset(item) {
+    reset(item, family = currentList==="family") {
+      host.dataset.family = String(family);
+      label.firstChild.textContent = family ? "Assign to" : "Colour";
+      for (const button of options.children) {
+        const person = family && members.find(p=>p.colorId && p.colorId===button.value);
+        button.textContent = person ? person.letter : "";
+        button.title = (person ? memberName(person)+" · " : "")+eventColours.get(button.value)[0];
+        button.setAttribute("aria-label",button.title);
+        button.style.color = person ? memberIcon(person).style.color : "";
+      }
       select(item?.colorId);
       this.setDefault(item?.colour);
     }
@@ -165,50 +177,150 @@ const columnError = document.getElementById("column-error");
 let colourView = false;
 let calendarColumns = [];
 
-function columnKey() { return "tree-do-calendar-columns/" + userId; }
+const retryColumns = document.getElementById("retry-columns");
+let personalColumns;
+let columnRequest = 0;
+let columnLoadError = false;
+
 function columnName(group) {
   return group.name.trim() || group.keys.map(key=>eventColours.get(key)[0]).join(" + ") || "Column name";
 }
 
-function loadCalendarColumns() {
-  calendarColumns = [];
-  const used = new Set();
+function legacyColumns() {
+  const groups = [], used = new Set();
   try {
-    const stored = JSON.parse(localStorage.getItem(columnKey()));
-    if (userId && Array.isArray(stored)) {
-      for (const group of stored) {
-        if (!Array.isArray(group?.keys) || typeof group.name!=="string") continue;
-        const keys = [...new Set(group.keys)].filter(key=>eventColours.has(key) && !used.has(key));
-        keys.forEach(key=>used.add(key));
-        if (keys.length) calendarColumns.push({name:group.name.slice(0,40),keys});
-      }
+    const stored = JSON.parse(localStorage.getItem("tree-do-calendar-columns/" + userId));
+    if (Array.isArray(stored)) for (const group of stored) {
+      if (!Array.isArray(group?.keys) || typeof group.name!=="string") continue;
+      const keys = [...new Set(group.keys)].filter(key=>eventColours.has(key) && !used.has(key));
+      keys.forEach(key=>used.add(key));
+      if (keys.length) groups.push({name:group.name.slice(0,40),keys});
     }
   } catch {}
-  columnError.hidden = true;
-  renderColumnOptions();
+  return groups;
 }
 
-function saveCalendarColumns() {
-  const active = calendarColumns.filter(group=>group.keys.length);
-  colourMode.hidden = !active.length;
-  try {
-    localStorage.setItem(columnKey(),JSON.stringify(active));
-    columnError.hidden = true;
-  } catch {
-    columnError.textContent = "Couldn’t save columns on this device.";
-    columnError.hidden = false;
+function resetCalendarColumns() {
+  columnRequest++;
+  clearTimeout(personalColumns?.timer);
+  personalColumns = undefined;
+  columnLoadError = false;
+  showColumnEditor();
+  applyCalendarColumns();
+}
+
+function applyCalendarColumns() {
+  const family = currentList==="family";
+  colourMode.textContent = family ? "People" : "Categories";
+  const next = family ? members.map(person=>({
+    name:person.name || (person.id===userId ? "Me" : person.letter),
+    keys:person.colorId ? [person.colorId] : [], person
+  })) : (personalColumns?.groups || []).filter(group=>group.keys.length);
+  colourMode.hidden = !next.length || currentList==="day";
+  if (JSON.stringify(calendarColumns) === JSON.stringify(next)) return;
+  calendarColumns = structuredClone(next);
+  if (colourView && scheduleVisible() && !settingsOpen) {
+    if (!next.length) setScheduleMode(true);
+    renderSchedule();
   }
 }
 
-function updateColumnSwatches() {
-  addColumn.disabled = calendarColumns.length >= eventColours.size;
-  colourMode.hidden = !calendarColumns.some(group=>group.keys.length);
-  calendarColumns.forEach((group,i)=>{
+async function loadCalendarColumns() {
+  const request = ++columnRequest;
+  try {
+    const data = await rpc("calendar_categories");
+    if (request!==columnRequest || !userId) return;
+    columnLoadError = false;
+    const editing = personalColumns;
+    const saved = data.personal ?? null;
+    if (!editing || (!editing.saving && !editing.timer && !editing.error &&
+        JSON.stringify(editing.saved)!==JSON.stringify(saved))) {
+      personalColumns = {saved,groups:structuredClone(saved || [])};
+    }
+    const personal = personalColumns;
+    if (personal.saved===null && !personal.groups.length && !personal.saving && !personal.error) {
+      personal.groups = legacyColumns();
+      if (personal.groups.length) saveCalendarColumns(personal);
+    }
+    applyCalendarColumns();
+    if (editing && editing===personalColumns) {
+      updateColumnStatus();
+    } else showColumnEditor();
+  } catch {
+    if (request!==columnRequest) return;
+    columnLoadError = true;
+    updateColumnStatus();
+  }
+}
+
+function updateColumnStatus() {
+  const set = personalColumns;
+  columnError.textContent = set?.error || set?.warning || (columnLoadError ? "Couldn’t refresh categories." : "");
+  columnError.hidden = !columnError.textContent;
+  retryColumns.hidden = !set?.error && !columnLoadError;
+  document.getElementById("column-note").textContent = !set ? (columnLoadError ? "" : "Loading categories…") : set.error ? "" :
+    set.saving || set.timer ? "Saving…" :
+    "Synced across your devices.";
+}
+
+function showColumnEditor() {
+  addColumn.hidden = !personalColumns;
+  renderColumnOptions();
+  updateColumnStatus();
+}
+
+function saveCalendarColumns(set, delay = 0) {
+  if (set!==personalColumns) return;
+  set.warning = "";
+  clearTimeout(set.timer);
+  set.timer = null;
+  applyCalendarColumns();
+  if (delay) set.timer = setTimeout(()=>saveCalendarColumns(set),delay);
+  else if (!set.saving && !set.error) persistColumns(set);
+  updateColumnStatus();
+}
+
+async function persistColumns(set) {
+  if (set!==personalColumns) return;
+  set.saving = true;
+  try {
+    while (set===personalColumns) {
+      const payload = structuredClone(set.groups.filter(group=>group.keys.length));
+      if (JSON.stringify(payload)===JSON.stringify(set.saved)) break;
+      await rpc("calendar_categories",{payload,expected:set.saved});
+      if (set!==personalColumns) return;
+      set.saved = payload;
+      columnRequest++;
+    }
+  } catch (error) {
+    if (set!==personalColumns) return;
+    if (error instanceof RevisionConflict) {
+      personalColumns = undefined;
+      await loadCalendarColumns();
+      const latest = personalColumns;
+      if (latest) latest.warning = "Categories changed on another device. The latest settings are shown.";
+    } else set.error = "Categories weren’t saved. Check your connection and retry.";
+  } finally {
+    set.saving = false;
+    updateColumnStatus();
+  }
+}
+
+retryColumns.onclick = () => {
+  const set = personalColumns;
+  if (!set?.error) return loadCalendarColumns();
+  set.error = "";
+  saveCalendarColumns(set);
+};
+
+function updateColumnSwatches(set) {
+  addColumn.disabled = set.groups.length >= eventColours.size;
+  set.groups.forEach((group,i)=>{
     const row = columnOptions.children[i];
     row.querySelector("input").placeholder = columnName({...group,name:""});
     row.querySelector("small").textContent = group.keys.map(key=>eventColours.get(key)[0]).join(", ") || "Choose one or more colours";
     for (const button of row.querySelectorAll(".event-colours button")) {
-      const owner = calendarColumns.find(g=>g.keys.includes(button.value));
+      const owner = set.groups.find(g=>g.keys.includes(button.value));
       button.setAttribute("aria-pressed",String(owner===group));
       button.classList.toggle("used-elsewhere",Boolean(owner && owner!==group));
     }
@@ -217,7 +329,9 @@ function updateColumnSwatches() {
 
 function renderColumnOptions() {
   columnOptions.replaceChildren();
-  calendarColumns.forEach((group,index)=>{
+  const set = personalColumns;
+  if (!set) return;
+  set.groups.forEach((group,index)=>{
     const row = document.createElement("section");
     const header = document.createElement("div");
     header.className = "row";
@@ -228,7 +342,7 @@ function renderColumnOptions() {
     name.setAttribute("aria-label","Column "+(index+1)+" name");
     name.oninput = () => {
       group.name = name.value;
-      saveCalendarColumns();
+      saveCalendarColumns(set,400);
     };
     const remove = document.createElement("button");
     remove.type = "button";
@@ -236,10 +350,11 @@ function renderColumnOptions() {
     remove.textContent = "Remove";
     remove.setAttribute("aria-label","Remove column "+(index+1));
     remove.onclick = () => {
-      calendarColumns.splice(index,1);
-      saveCalendarColumns();
-      renderColumnOptions();
+      set.groups.splice(index,1);
+      saveCalendarColumns(set);
+      showColumnEditor();
     };
+    name.onchange = () => { if (set.timer) saveCalendarColumns(set); };
     header.append(name,remove);
     const palette = document.createElement("div");
     palette.className = "event-colours";
@@ -250,10 +365,10 @@ function renderColumnOptions() {
       const button = eventSwatch(key);
       button.onclick = () => {
         const selected = group.keys.includes(key);
-        for (const other of calendarColumns) other.keys = other.keys.filter(k=>k!==key);
+        for (const other of set.groups) other.keys = other.keys.filter(k=>k!==key);
         if (!selected) group.keys.push(key);
-        updateColumnSwatches();
-        saveCalendarColumns();
+        updateColumnSwatches(set);
+        saveCalendarColumns(set);
       };
       choices.append(button);
     }
@@ -261,11 +376,13 @@ function renderColumnOptions() {
     row.append(header,palette,document.createElement("small"));
     columnOptions.append(row);
   });
-  updateColumnSwatches();
+  updateColumnSwatches(set);
 }
 addColumn.onclick = () => {
-  calendarColumns.push({name:"",keys:[]});
-  renderColumnOptions();
+  const set = personalColumns;
+  if (!set) return;
+  set.groups.push({name:"",keys:[]});
+  showColumnEditor();
   columnOptions.lastElementChild.scrollIntoView?.({block:"nearest"});
 };
 
@@ -402,10 +519,9 @@ function occursOn(block, key) {
     date.getDate() === Math.min(start.getDate(), last.getDate());
 }
 
-function blocksOn(key) {
-  if (currentList === "day") return [];
+function blocksOn(key, source = board) {
   const segments = [];
-  for (const block of board.blocks || []) {
+  for (const block of source.blocks || []) {
     const span = block.spanDays || 0;
     const age = daysBetween(block.start,key);
     if (age < 0 || daysBetween(block.end,key) > span) continue;
@@ -422,8 +538,8 @@ function blocksOn(key) {
   return segments.sort((a,b)=>Number(!!b.allDay)-Number(!!a.allDay) || a.from-b.from);
 }
 
-function blockName(block) {
-  return (block.taskId && board.tasks.find(task => task.id === block.taskId)?.title) || block.title;
+function blockName(block, source = board) {
+  return (block.taskId && source.tasks.find(task => task.id === block.taskId)?.title) || block.title;
 }
 
 function blockRow(block, showRange) {
@@ -700,18 +816,26 @@ function scheduleItems(key) {
   return {key,blocks:blocksOn(key),events:googleOn(key),tasks};
 }
 
+function eventAssignee(event,source) {
+  const linked = event.taskId && source.tasks.find(task=>task.id===event.taskId);
+  return linked?.assignee || (event.colorId && members.find(p=>p.colorId===event.colorId)?.id);
+}
+
 function colourColumns(key) {
   const items = scheduleItems(key);
-  const groups = calendarColumns.filter(group=>group.keys.length).map(group=>({
-    key, label:columnName(group), keys:group.keys, blocks:[], events:[], tasks:[]
+  const groups = calendarColumns.map(group=>({
+    key, label:columnName(group), keys:group.keys, person:group.person, blocks:[], events:[], tasks:[]
   }));
   const byColour = new Map();
   for (const group of groups) for (const id of group.keys) byColour.set(id,group);
-  const other = {key,label:"Other",keys:[],blocks:[],events:[],tasks:[]};
+  const people = currentList==="family";
+  const byPerson = new Map(groups.map(group=>[group.person?.id,group]));
+  const other = {key,label:people ? "Unassigned" : "Other",keys:[],blocks:[],events:[],tasks:[]};
   other.defaultKey = [...eventColours.keys()].find(id=>!byColour.has(id));
   for (const type of ["blocks","events","tasks"]) {
     for (const item of items[type]) {
-      const group = byColour.get(item.colorId || "") || other;
+      const group = (people ? byPerson.get(type==="tasks" ? item.assignee : eventAssignee(item,board))
+        : byColour.get(item.colorId || "")) || other;
       group[type].push(item);
     }
   }
@@ -754,15 +878,22 @@ function renderSchedule() {
   compactLabels?.disconnect();
   body.replaceChildren(scale);
   const today = dayKey(new Date());
-  for (const {key,label,keys,defaultKey,blocks,events,tasks} of columns) {
-    const create = minute => openBlock(null,key,minute,keys?.[0] ?? defaultKey);
+  for (const {key,label,keys,person,defaultKey,blocks,events,tasks} of columns) {
+    const create = minute => {
+      if (person && !person.colorId) {
+        notice.textContent = "The family head can choose a calendar colour for "+label+" in Settings → Family.";
+        return;
+      }
+      openBlock(null,key,minute,keys?.[0] ?? defaultKey);
+    };
     const heading = document.createElement("div");
     const day = document.createElement("button");
     day.type = "button";
     if (colourView) {
       day.className = "colour-heading";
       day.title = label;
-      day.textContent = label;
+      day.textContent = label===person?.letter ? "" : label;
+      if (person) day.prepend(memberIcon(person));
       const strip = document.createElement("span");
       for (const id of keys) {
         const part = document.createElement("i");
@@ -816,6 +947,7 @@ function renderSchedule() {
         const line = document.createElement("button");
         line.className = "all-day";
         line.textContent = line.title = task.title;
+        line.style.borderColor = members.find(p=>p.id===task.assignee)?.colour || "";
         line.onclick = () => openTaskDialog({ task });
         heading.append(line);
       }
@@ -826,6 +958,7 @@ function renderSchedule() {
       const button = document.createElement("button");
       button.className = task ? "reminder-line" : "time-block";
       if (external) button.classList.add("google-block");
+      if (task) button.style.borderColor = members.find(p=>p.id===task.assignee)?.colour || "";
       if (external || block) button.style.setProperty("--event-colour",eventColour(external || block));
       const title = block ? blockName(block) : (external || task).title;
       const time = external?.timeLabel || clockTime(from) + (task ? "" : "–" + clockTime(to));
@@ -869,7 +1002,7 @@ const blockRepeat = blockField("repeat");
 const blockEvery = blockField("every");
 const blockDays = blockField("days");
 const blockError = blockField("error");
-let editingBlock, occurrenceDate;
+let editingBlock, occurrenceDate, blockListScope;
 const blockScope = blockField("scope");
 blockScope.onchange = () => {
   const one = blockScope.value==="one";
@@ -969,7 +1102,14 @@ function updateBlockFields() {
   blockField("unit").textContent = repeat + (blockEvery.value === "1" ? "" : "s");
   document.querySelector("#series-note").hidden = !repeat;
 }
-blockTask.onchange = blockEvery.oninput = updateBlockFields;
+blockEvery.oninput = updateBlockFields;
+blockTask.onchange = ()=>{
+  updateBlockFields();
+  if (blockListScope!=="family" || !blockTask.value) return;
+  const task = sourceBoard("family").tasks.find(t=>t.id===Number(blockTask.value));
+  const person = members.find(p=>p.id===task?.assignee);
+  if (person) blockColour.select(person.colorId);
+};
 blockRepeat.onchange = () => {
   updateBlockFields();
   if (blockRepeat.value) blockEnd.scrollIntoView?.({block:"nearest"});
@@ -983,29 +1123,31 @@ blockStart.onchange = () => {
   updateBlockFields();
 };
 
-function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : selectedDay, minute = 540, colorId = "") {
-  if (saving || loading || currentList === "day" || !board) return;
+function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : selectedDay, minute = 540, colorId = "", scope = currentList) {
+  if (saving || loading || scope==="day" || !board) return;
+  blockListScope = scope;
+  const source = sourceBoard(scope);
   editingBlock = block;
   occurrenceDate = date;
   blockScope.closest("label").hidden = !block?.repeat;
   // The Calendar category lists series. Dated views open the tapped occurrence.
-  blockScope.value = block?.repeat && !calendar.hidden ? "one" : "all";
+  blockScope.value = block?.repeat && (!calendar.hidden || currentList==="day") ? "one" : "all";
   blockScope.options[0].disabled = blockScope.options[1].disabled = Boolean(block?.repeat && !occursOn(block,date));
   blockRepeat.closest("label").hidden = false;
   blockField("location").value = block?.location || "";
-  blockColour.reset(block || {colorId});
+  blockColour.reset(block || {colorId},scope==="family");
   prepareEventForm(Boolean(block));
   if (block) blockAlerts.reset(false,{overrides:block.alerts?.map(minutes=>({minutes}))});
   blockField("heading").textContent = block ? "Edit time block" : blockCalendar.value ? "New Google event" : "New time block";
   blockField("delete").hidden = !block;
   blockError.textContent = "";
   blockTask.replaceChildren(new Option("Standalone activity", ""));
-  for (const task of board.tasks) {
+  for (const task of source.tasks) {
     if (!task.done || task.id === block?.taskId) blockTask.add(new Option(task.title, task.id));
   }
   blockTask.value = block?.taskId || "";
   if (blockTask.selectedIndex < 0) blockTask.selectedIndex = 0;
-  blockTitle.value = block ? blockName(block) : "";
+  blockTitle.value = block ? blockName(block,source) : "";
   blockStart.value = block?.start || date;
   blockFinish.value = shiftDate(blockStart.value,block?.spanDays || 0);
   blockRange.sync();
@@ -1047,7 +1189,7 @@ async function changeBlock(value) {
       if (value) insert({...value,except:original.except?.filter(day=>day>=occurrenceDate)});
     } else if (value) blocks[index] = { id: original.id, ...value, except:value.repeat ? original.except : undefined };
     else blocks.splice(index, 1);
-  });
+  }, undefined, undefined, undefined, blockListScope);
   if (!ok) {
     blockError.textContent = notice.textContent || "Couldn't save changes. Please try again.";
     return;

@@ -192,7 +192,7 @@ function setupQuickEntry({ editor, input, due, priority, category, initial, peop
     }
     if (event.target === controls.repeat) manual.add("every");
     if (event.target === controls.every) manual.add("repeat");
-    if (event.target.closest(".member-choices")) manual.add("assignee");
+    if (event.target.closest(".member-choices, .rotate-choice")) manual.add("assignee");
     if (event.target.matches(".clear-field")) {
       manual.add("remind");
       if (event.target.parentElement.contains(due)) {

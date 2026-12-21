@@ -58,7 +58,7 @@
           <circle cx="12" cy="12" r="4"/>
           <path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
         </svg>
-        <span>My Day</span>
+        <span>For Me</span>
       </button>
       <button type="button" id="settings-toggle" aria-pressed="false" aria-label="Settings" aria-controls="settings-page">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -194,6 +194,7 @@
           </div>
         </div>
         <p id="search-status" role="status" hidden>No matching tasks.</p>
+        <div id="day-people" role="group" aria-label="View assignments for" hidden></div>
         <div id="day-tools" hidden>
           <span id="day-summary"></span>
           <button class="quiet-button" type="button" id="plan-day" aria-pressed="false">Choose tasks</button>
@@ -250,6 +251,7 @@
           </section>
           <section id="family" hidden>
             <h2 id="family-title">Family</h2>
+            <p>In the People view, events follow each person’s colour. Changing a colour also moves matching calendar events.</p>
             <div id="icons"></div>
             <form id="invite" hidden>
               <label for="invite-email">Invite a family member</label>
@@ -283,11 +285,12 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m6-16v16"/></svg>Calendar categories
         </button>
         <section id="columns-panel" hidden>
-          <p>Group colours into columns for a single day. Choose <strong>Categories</strong> in Personal or Family to see them.</p>
+          <p>Group event colours in the Personal calendar’s Categories view. For the Family calendar, set each person’s colour under Family.</p>
           <div id="column-options"></div>
           <button id="add-column" type="button" class="quiet-button">+ Add column</button>
-          <p id="column-note">Picking a colour moves it to that column. Unassigned colours appear under Other. Saved on this device.</p>
+          <p id="column-note" role="status"></p>
           <p id="column-error" role="alert" hidden></p>
+          <button id="retry-columns" type="button" class="quiet-button" hidden>Retry</button>
         </section>
         <button class="settings-toggle" id="google-toggle" type="button" aria-expanded="false" aria-controls="google-panel">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M8 15h3m2 0h3"/></svg>Google Calendar
@@ -305,7 +308,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.33</span>
+        <span class="app-version">v1.34</span>
       </footer>
     </section>
   </main>

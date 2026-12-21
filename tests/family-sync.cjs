@@ -19,6 +19,7 @@ async function client(t, id, server) {
   });
   t.after(() => window.close());
   const session = { user: { id: id.repeat(8) + "-1111-4111-8111-111111111111" }, access_token: id };
+  if (server.legacy) window.localStorage.setItem("tree-do-calendar-columns/"+session.user.id,JSON.stringify(server.legacy));
   window.TreeAuth = { AuthClient: class {
     getSession() { return { data: { session } }; }
     onAuthStateChange(callback) { callback("INITIAL_SESSION", session); }
@@ -29,6 +30,13 @@ async function client(t, id, server) {
       const args = JSON.parse(options.body);
       if (url.endsWith("/google-calendar-callback")) {
         return Response.json(server.google ? await server.google(args,id,options.signal) : {events:[],destination:null});
+      }
+      if (url.endsWith("_calendar_categories")) {
+        if (args.payload) {
+          if (JSON.stringify(server.columns[id] ?? null)!==JSON.stringify(args.expected)) return new Response(null,{status:409});
+          server.columns[id]=args.payload;
+        }
+        return Response.json({personal:server.columns[id] ?? null});
       }
       if (url.endsWith("_personal")) {
         const personal = server.private[id] ??= { revision: 0, board: { tasks: [], categories: [] } };
@@ -67,7 +75,7 @@ async function client(t, id, server) {
 
 function shared() {
   return { data: { id: "shared", name: "Shared", revision: 0, board: { tasks: [], categories: [] } },
-    private: {}, conflicts: 0, writes: 0 };
+    columns: {}, private: {}, conflicts: 0, writes: 0 };
 }
 
 function add(find, title) {
@@ -317,7 +325,7 @@ async function myDay(find) {
   await until(() => !find("#day-tools").hidden);
 }
 
-test("My Day keeps identical personal and family IDs separate through edits, completion and undo", async t => {
+test("For Me keeps identical personal and family IDs separate through edits, completion and undo", async t => {
   const server = shared();
   const id = "aaaaaaaa-1111-4111-8111-111111111111";
   const today = new Date();
@@ -1006,7 +1014,7 @@ test("rapid Family checks save in order before the latest navigation runs", asyn
   a("#personal-list").click();
   a("#day-list").click();
   release();
-  await until(() => a("#list-title").textContent === "My Day");
+  await until(() => a("#list-title").textContent === "For Me");
   assert.equal(server.writes, 2);
   assert.ok(server.data.board.tasks.every(item => item.done));
   a("#personal-list").click();
@@ -1232,8 +1240,9 @@ test("Google all-day creation and timed conversion preserve the selected calenda
   assert.equal(changes[2].end,"2027-03-30");
 });
 
-test("colour columns group local and Google events and keep unmatched reminders",async t=>{
+test("Personal colour columns group local and Google events and keep unmatched reminders",async t=>{
   const server=shared(), day="2027-03-26";
+  server.private.a={revision:0,board:server.data.board};
   server.data.board.blocks=[{id:1,title:"Blue",start:day,end:day,repeat:"",every:1,weekdays:[],from:540,to:600,colorId:"9"}];
   server.data.board.tasks=[{id:1,title:"Task",dueBy:day,remind:"09:00",done:false}];
   server.google=()=>({destination:{key:"mine"},events:[
@@ -1254,10 +1263,12 @@ test("colour columns group local and Google events and keep unmatched reminders"
   }
   add("Blue","9","2");
   add("Green","10","2");
-  win.loadCalendarColumns();
+  await until(()=>server.columns.a?.[1]?.keys.length===2);
+  await win.loadCalendarColumns();
   assert.equal(a('#column-options section button[value="2"]').getAttribute("aria-pressed"),"false");
-  a("#family-list").click();
-  a("#open-schedule").click();
+  a("#personal-list").click();
+  await until(()=>a("#list-title").textContent==="Personal");
+  a("#view-toggle").click();
   win.selectDay(day);
   a("#colour-mode").click();
   await until(()=>a(".google-block"));
@@ -1270,4 +1281,165 @@ test("colour columns group local and Google events and keep unmatched reminders"
   a("#block-dialog").close();
   a("#schedule-mode").click();
   assert.equal(a(".colour-heading"),null);
+});
+
+test("legacy categories import privately once and clearing them survives a fresh session",async t=>{
+  const server=shared();
+  server.legacy=[{name:"Private",keys:["2","9"]}];
+  const a=await client(t,"a",server);
+  await until(()=>server.columns.a?.length===1);
+  assert.deepEqual(server.columns.a,server.legacy);
+  assert.equal(server.columns.family,undefined);
+  a("#settings-toggle").click();
+  a("#column-options .quiet-button").click();
+  await until(()=>server.columns.a?.length===0);
+  const second=await client(t,"a",server);
+  second("#settings-toggle").click();
+  assert.equal(second("#column-options section"),null);
+  assert.deepEqual(server.columns.a,[]);
+});
+
+test("stale category edits reload the latest account settings without overwriting them",async t=>{
+  const server=shared();
+  server.columns.a=[{name:"Original",keys:["9"]}];
+  const a=await client(t,"a",server);
+  a("#settings-toggle").click();
+  await a("#calendar").ownerDocument.defaultView.loadCalendarColumns();
+  server.columns.a=[{name:"New",keys:["10"]}];
+  a('#column-options button[value="2"]').click();
+  await until(()=>!a("#column-error").hidden);
+  assert.equal(a("#column-options input").value,"New");
+  assert.deepEqual(server.columns.a[0].keys,["10"]);
+});
+
+test("For Me uses non-overlapping weeks and loads personal and shared calendars on expansion",async t=>{
+  const server=shared(), calls=[];
+  const id="aaaaaaaa-1111-4111-8111-111111111111";
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  const today=win.dayKey(new Date()), tomorrow=win.shiftDate(today,1);
+  const next=win.forMePeriods(today)[3].first;
+  const sunday=win.forMePeriods("2027-01-03");
+  assert.equal(sunday[3].first,"2027-01-05");
+  assert.equal(sunday[3].until,"2027-01-11");
+  const wed=win.forMePeriods("2027-01-06");
+  assert.equal(wed[2].first,"2027-01-08");
+  assert.equal(wed[2].until,"2027-01-11");
+  server.data.members=[{id,letter:"A",colour:"#123456"}];
+  server.data.board.tasks=[{id:1,title:"Milk",done:false,assignee:id,dueBy:tomorrow},
+    {id:2,title:"Unclaimed",done:false,dueBy:tomorrow}];
+  server.private.a.board.tasks=[{id:1,title:"Plan",done:false,dueBy:next}];
+  const block={id:1,title:"Meeting",start:today,end:today,from:540,to:600,repeat:"",every:1,weekdays:[]};
+  server.data.board.blocks=[block];
+  server.private.a.board.blocks=[{...block,title:"Lunch",from:720,to:780}];
+  server.google=args=>{
+    calls.push(args);
+    return {events:args.family ? [{title:"Trip",start:today,end:win.shiftDate(today,2),edit:{key:"home",id:"trip",etag:"tag"}}] :
+      [{title:"Call",start:today+"T08:00:00",end:today+"T08:30:00"}]};
+  };
+  await myDay(a);
+  await until(()=>a("#for-today ul").children.length===4);
+  assert.equal(a("#list-title").textContent,"For Me");
+  assert.equal(a("#for-today-items").hidden,false);
+  for (const part of ["tomorrow","week","next"]) assert.ok(a("#for-"+part+"-items").hidden);
+  assert.equal(calls.length,2);
+  assert.match(a("#for-today ul").textContent,/Trip.*Call.*Meeting.*Lunch/);
+  a("#for-tomorrow button").click();
+  await until(()=>a("#for-tomorrow .block-row"));
+  assert.equal(calls.length,4);
+  assert.match(a("#for-tomorrow ul").textContent,/Milk.*Trip/);
+  assert.doesNotMatch(a("#for-tomorrow ul").textContent,/Unclaimed/);
+  a("#for-next button").click();
+  assert.match(a("#for-next ul").textContent,/Plan/);
+  a("#for-today li:nth-child(3) button").click();
+  a("#block-title").value="Shared meeting";
+  a("#block-form").requestSubmit();
+  await until(()=>!a("#block-dialog").open);
+  assert.equal(server.data.board.blocks[0].title,"Shared meeting");
+  assert.equal(server.private.a.board.blocks[0].title,"Lunch");
+  assert.equal(a("#for-tomorrow-items").hidden,false);
+  a("#for-today .block-row").click();
+  a("#google-event-title").value="Holiday";
+  a("#google-editor").requestSubmit();
+  await until(()=>calls.some(c=>c.action==="update"));
+  assert.equal(calls.find(c=>c.action==="update").family,"shared");
+});
+
+test("People groups tasks by identity and events by the assigned calendar colour",async t=>{
+  const server=shared(), day="2027-03-26";
+  const child="bbbbbbbb-1111-4111-8111-111111111111";
+  server.data.members=[{id:"aaaaaaaa-1111-4111-8111-111111111111",letter:"A",colorId:"9",colour:"#3f51b5"},
+    {id:child,profile:true,name:"Kit",letter:"K",colorId:"2",colour:"#33b679"}];
+  server.data.board.tasks=[{id:1,title:"Tidy",dueBy:day,remind:"09:00",assignee:child,done:false},
+    {id:2,title:"Unclaimed",dueBy:day,done:false}];
+  server.google=()=>({events:[{title:"Football",start:day+"T09:30:00",end:day+"T10:00:00",colorId:"2"}]});
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  a("#open-schedule").click();
+  win.selectDay(day);
+  assert.equal(a("#colour-mode").textContent,"People");
+  a("#colour-mode").click();
+  await until(()=>a(".google-block"));
+  assert.ok(a('.schedule-column[aria-label="Kit"] .google-block'));
+  assert.ok(a('.schedule-column[aria-label="Kit"] .reminder-line'));
+  assert.ok(a('.schedule-column[aria-label="Unassigned"]'));
+  a("#schedule-head .colour-heading").parentElement.nextElementSibling.querySelector("button").click();
+  assert.equal(a('#block-colour button[aria-pressed=true]').value,"2");
+  assert.equal(a('#block-colour button[aria-pressed=true]').textContent,"K");
+  a('#block-colour button[value="9"]').click();
+  select(a,"#block-task","1");
+  assert.equal(a('#block-colour button[aria-pressed=true]').value,"2");
+});
+
+test("chores rotate to a person without a login on completion and undo restores the turn",async t=>{
+  const server=shared();
+  const ids=["a","b"].map(c=>c.repeat(8)+"-1111-4111-8111-111111111111");
+  server.data.members=ids.map((id,i)=>({id,letter:i?"B":"A",colour:"#7986cb",profile:Boolean(i)}));
+  const a=await client(t,"a",server);
+  a("#chores .category-icon").click();
+  assert.equal(a("#entry-fields").hidden,false);
+  a(".title-editor input[type=date]").value="2099-01-01";
+  select(a,'.title-editor select[aria-label="Repeat"]',"week");
+  a(".rotate-choice").click();
+  a(".member-choices button").click();
+  a(".member-choices button:last-child").click();
+  add(a,"Dishes");
+  await until(()=>a("#chores .task-check"));
+  assert.deepEqual(server.data.board.tasks[0].rotation,ids);
+  assert.equal(server.data.board.tasks[0].assignee,ids[0]);
+  a("#chores .task-check").click();
+  await until(()=>!a("#undo-bar").hidden);
+  assert.equal(server.data.board.tasks[0].assignee,ids[1]);
+  assert.equal(server.data.board.tasks[0].dueBy,"2099-01-08");
+  a("#undo").click();
+  await until(()=>a("#undo-bar").hidden);
+  assert.equal(server.data.board.tasks[0].assignee,ids[0]);
+  assert.equal(server.data.board.tasks[0].dueBy,"2099-01-01");
+});
+
+test("For Me switches to a child's shared assignments and can add a family task on their behalf",async t=>{
+  const server=shared();
+  const child="bbbbbbbb-1111-4111-8111-111111111111";
+  server.data.members=[{id:"aaaaaaaa-1111-4111-8111-111111111111",letter:"A",colorId:"9",colour:"#3f51b5"},
+    {id:child,profile:true,name:"Kit",letter:"K",colorId:"2",colour:"#33b679"}];
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  const today=win.dayKey(new Date());
+  server.data.board.tasks=[{id:1,title:"Tidy",dueBy:today,assignee:child,done:false}];
+  server.private.a.board.tasks=[{id:1,title:"Private",dueBy:today,done:false}];
+  server.google=args=>({events:[{title:args.family?"Football":"Private call",start:today,end:win.shiftDate(today,1),colorId:"2"}]});
+  await myDay(a);
+  await until(()=>a("#for-today .block-row"));
+  assert.equal(a("#day-people").children.length,2);
+  a("#day-people button:last-child").click();
+  await until(()=>a("#for-today .block-row"));
+  assert.match(a("#for-today").textContent,/Tidy.*Football/);
+  assert.doesNotMatch(a("#for-today").textContent,/Private/);
+  add(a,"Feed cat");
+  await until(()=>server.data.board.tasks.length===2);
+  assert.equal(server.data.board.tasks[1].assignee,child);
+  assert.equal(server.private.a.board.tasks.length,1);
+  a("#day-people button").click();
+  assert.match(a("#for-today").textContent,/Private/);
+  assert.doesNotMatch(a("#for-today").textContent,/Feed cat/);
 });

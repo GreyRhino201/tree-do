@@ -368,7 +368,7 @@ function editedRule(draft) {
   return rule;
 }
 
-function googleDetail(event) {
+function googleDetail(event, family = currentList==="family" ? familyId : null) {
   const {edit,allDay=false} = event;
   const start = allDay ? asDay(event.start) : new Date(event.start);
   const end = allDay ? asDay(shiftDate(event.end,-1)) : new Date(event.end);
@@ -377,9 +377,9 @@ function googleDetail(event) {
     title:event.title, start:dayKey(start), end:dayKey(end),
     from:allDay ? "" : time(start), to:allDay ? "" : time(end)
   };
-  googleColour.reset(event);
+  googleColour.reset(event,Boolean(family));
   eventField("colour").hidden = !edit;
-  selectedEvent = {edit,allDay,fields,start,end,colorId:googleColour.value,family:currentList==="family" ? familyId : null};
+  selectedEvent = {edit,allDay,fields,start,end,colorId:googleColour.value,family};
   googleEditor.inert=false;
   eventField("title").value=edit ? fields.title : "";
   eventField("title").closest("label").hidden=eventField("title").disabled=!edit;
@@ -404,6 +404,7 @@ function googleDetail(event) {
 }
 
 function refreshGoogleEvents() {
+  if (currentList==="day") return refreshForMe(true);
   if (!calendar.hidden) {
     const previous = googlePeriod;
     renderCalendar();
