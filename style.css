@@ -726,11 +726,6 @@ main { position: relative; }
 .rotate-choice { justify-self: start; font-size: .85rem; padding: .3rem .6rem; min-height: 34px; background: var(--wash); }
 .rotate-choice[aria-pressed=true] { color: var(--on-accent); background: var(--accent); }
 .rotate-choice[aria-pressed=true]::before { content: "✓ "; }
-#chores > .category-heading > .category-icon {
-  flex: none; width: auto; min-height: 44px; margin-block: .2rem;
-  padding: 0 .85rem; font-size: .92rem; font-weight: 600;
-  color: var(--on-accent); background: var(--accent);
-}
 #task-dialog:has(#task-expand):has(.chore-editor) {
   margin-block: clamp(.5rem, 50dvh - 19rem, 28dvh) auto;
   max-height: min(96dvh, 100dvh - 1rem);
@@ -753,13 +748,6 @@ main { position: relative; }
   box-shadow: inset 0 0 0 1px var(--border);
 }
 .chore-editor .member-choices { grid-area: 2 / 1 / auto / -1; gap: .4rem; padding: .15rem 0; }
-.chore-editor .member-choices button {
-  display: flex; flex: 0 1 auto; gap: .4rem; max-width: 100%; padding: .35rem .65rem .35rem .35rem;
-  background: var(--page); color: var(--text); font-weight: 550; font-size: .88rem;
-}
-.chore-editor .member-choices button > span:last-child {
-  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
 .chore-editor .member-choices .member-icon { width: 2.1rem; height: 2.1rem; flex-basis: 2.1rem; font-size: 1rem; }
 .member-choices button[data-turn] { position: relative; }
 .member-choices button[data-turn]::after {
@@ -1097,3 +1085,20 @@ select {
 .event-preview, .drag-time { position: fixed; z-index: 20; pointer-events: none; border-radius: .4rem; }
 .event-preview { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .drag-time { padding: .35rem .55rem; background: var(--accent); color: var(--on-accent); font-size: .8rem; font-variant-numeric: tabular-nums; }
+
+#holiday { border-bottom: 1px solid var(--rule); margin-bottom: .75rem; }
+#holiday summary { display: flex; align-items: center; gap: .55rem; min-height: 44px; cursor: pointer; color: var(--accent); font-weight: 600; }
+#holiday summary::after { content: "⌄"; }
+#holiday[open] summary::after { transform: rotate(180deg); }
+#holiday-status { color: var(--secondary); font-weight: 400; text-align: right; }
+#family #holiday-form { margin: 0 0 .75rem; }
+#holiday fieldset { display: flex; flex-direction: column; gap: .4rem; border: 0; min-width: 0; padding: 0; margin: 0; }
+#holiday label, #holiday footer { display: flex; align-items: center; justify-content: space-between; gap: .4rem; min-height: 40px; }
+#holiday input[type=date] { flex: 0 0 62%; width: 62%; appearance: none; font-size: 1rem; height: var(--field-height); }
+#holiday input[type=checkbox] { flex: none; width: 1.25rem; height: 1.25rem; min-height: 0; accent-color: var(--accent); }
+.holiday-scope { display: flex; border-radius: .65rem; padding: .2rem; background: var(--wash); }
+.holiday-scope button { flex: 1; padding-inline: .2rem; font-size: .85rem; }
+.holiday-scope button[aria-pressed=true] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+#holiday footer { margin-top: .65rem; }
+#holiday-save { margin-left: auto; }
+#holiday [role=alert] { color: var(--error); }

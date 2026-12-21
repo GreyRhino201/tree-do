@@ -47,3 +47,77 @@ test("profiles grant no access, assignments stay in the family and removal repai
   await db.exec("set role anon");
   await assert.rejects(rpc(),{code:"42501"});
 });
+
+test("family holiday skips turns, preserves concurrent tasks and filters per-device push reminders",async t=>{
+  const db=new PGlite();
+  t.after(()=>db.close());
+  await db.exec(`create role anon;create role authenticated;create schema auth;
+    create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz,is_anonymous boolean);
+    create function auth.uid() returns uuid language sql as $$select current_setting('request.jwt.claim.sub')::uuid$$;`);
+  const root=__dirname+"/../supabase/migrations/";
+  for (const file of readdirSync(root).sort()) {
+    const sql=readFileSync(root+file,"utf8");
+    if (/families|personal|icons|calendar_categories|family_people|calendar_alerts|family_holiday/.test(file))
+      await db.exec(sql);
+    if (/tree_do_push/.test(file)) {
+      // Only install the push tables. No scheduled jobs or external requests.
+      await db.exec(sql.slice(sql.indexOf("create table tree_do.devices"),sql.indexOf("create index pending_alerts")));
+      await db.exec("create table tree_do.push_config(keys jsonb,token text);create schema net;create function net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds int) returns int language sql as $$select 1$$;");
+    }
+  }
+  const id=i=>"00000000-0000-0000-0000-00000000000"+i;
+  await db.exec(`insert into auth.users select ('00000000-0000-0000-0000-00000000000'||i)::uuid,i||'@example.invalid',now(),false from generate_series(1,2) i;
+    insert into tree_do.families(id,owner_id,name) values('${id(1)}','${id(1)}','Shared');
+    insert into tree_do.members select u.id,f.id from auth.users u cross join tree_do.families f;
+    set role authenticated;`);
+  const actor=i=>db.exec("set request.jwt.claim.sub='"+id(i)+"'");
+  const rpc=async(action,revision,payload)=>(await db.query(
+    "select public.tree_do_family($1,$2,null,$3,$4) as data",[action,id(1),revision,JSON.stringify(payload)])).rows[0].data;
+  await actor(1);
+  const roster=(await db.query("select public.tree_do_family('add_person',$1,null,0,$2) as data",
+    [id(1),JSON.stringify({name:"Kid",letter:"K"})])).rows[0].data;
+  const kid=roster.members.find(m=>m.profile).id;
+  const chore={id:1,title:"Dishes",categoryId:1,done:false,dueBy:"2096-01-31",repeat:"month",every:1,anchor:31,rotation:[kid,id(2)],assignee:kid};
+  const holiday={start:"2096-01-31",end:"2096-02-29",people:[kid],chores:true,reminders:false,zone:"UTC"};
+  const board={categories:[{name:"Chores",id:1}],tasks:[chore,{...chore,id:2,assignee:id(2)},
+    {...chore,id:3,categoryId:undefined}],holiday};
+  await actor(2);
+  await assert.rejects(rpc("save",roster.revision,board),{code:"42501"});
+  await actor(1);
+  let result=await rpc("save",roster.revision,board);
+  assert.deepEqual(result.board.tasks[0],{...chore,dueBy:"2096-03-31"});
+  assert.equal(result.board.tasks[1].dueBy,chore.dueBy);
+  assert.equal(result.board.tasks[2].dueBy,chore.dueBy);
+  await actor(2);
+  await assert.rejects(rpc("save",result.revision,{...result.board,holiday:null}),{code:"42501"});
+  result=await rpc("save",result.revision,{tasks:[...result.board.tasks,{id:4,title:"Added",done:false}],categories:board.categories});
+  assert.deepEqual(result.board.holiday,holiday);
+  await actor(1);
+  result=await rpc("save",result.revision,{...result.board,holiday:null});
+  assert.deepEqual(result.board.tasks[0],chore);
+  assert.equal(result.board.tasks[3].title,"Added");
+  // A new task during a scheduled holiday also skips dates, and a manual
+  // reschedule outside the period must survive cancellation.
+  result=await rpc("save",result.revision,{...result.board,holiday:{...holiday,people:[]}});
+  const weekly={...chore,id:5,dueBy:"2096-02-01",repeat:"week",every:2,anchor:1};
+  result=await rpc("save",result.revision,{...result.board,tasks:[...result.board.tasks,weekly]});
+  assert.equal(result.board.tasks[4].dueBy,"2096-03-14");
+  assert.equal(result.board.tasks[1].dueBy,"2096-03-31");
+  result.board.tasks[4].dueBy="2096-04-04";
+  result=await rpc("save",result.revision,result.board);
+  result=await rpc("save",result.revision,{...result.board,holiday:null});
+  assert.equal(result.board.tasks[4].dueBy,"2096-04-04");
+  await db.exec("reset role");
+  const {today,clock}=(await db.query("select (now() at time zone 'UTC')::date::text today,to_char(now() at time zone 'UTC','HH24:MI') clock")).rows[0];
+  const tasks=[{id:5,title:"Shared",done:false,dueBy:today,remind:clock}];
+  result=await rpc("save",result.revision,{...result.board,tasks,holiday:{...holiday,people:[id(1)],chores:false,reminders:true,start:today,end:today}});
+  await db.exec(`insert into tree_do.devices(user_id,endpoint,keys,zone,prefs,enabled_at)
+    select id,'https://example.invalid/'||id,'{}','UTC','{"reminders":true,"summary":"${clock}"}',now()-interval '1 hour' from auth.users;`);
+  await db.query("insert into tree_do.personal(user_id,board) values($1,$2)",[id(1),JSON.stringify({tasks:[{...tasks[0],title:"Private"}],categories:[]})]);
+  await db.exec("select tree_do.tick()");
+  const alerts=(await db.query("select user_id,message from tree_do.alerts a join tree_do.devices d on d.id=a.device")).rows;
+  assert.equal(alerts.length,4);
+  assert.ok(alerts.some(a=>a.user_id===id(1)&&a.message.startsWith("Private")));
+  assert.ok(!alerts.some(a=>a.user_id===id(1)&&a.message.startsWith("Shared")));
+  assert.ok(alerts.some(a=>a.user_id===id(2)&&a.message.startsWith("Shared")));
+});

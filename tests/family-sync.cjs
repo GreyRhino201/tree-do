@@ -1396,9 +1396,11 @@ test("chores rotate to a person without a login on completion and undo restores 
   const ids=["a","b"].map(c=>c.repeat(8)+"-1111-4111-8111-111111111111");
   server.data.members=ids.map((id,i)=>({id,letter:i?"B":"A",colour:"#7986cb",profile:Boolean(i)}));
   const a=await client(t,"a",server);
-  assert.equal(a("#chores .category-icon").textContent,"+ Add chore");
+  assert.equal(a("#chores .category-icon").textContent,"+");
+  assert.equal(a("#chores .category-icon").getAttribute("aria-label"),"Add chore");
   a("#chores .category-icon").click();
   assert.equal(a("#task-dialog-title").textContent,"New chore");
+  assert.equal(a(".title-editor .member-choices").textContent,"AB");
   assert.equal(a("#entry-fields").hidden,false);
   assert.equal(a(".fixed-choice").getAttribute("aria-pressed"),"true");
   a(".rotate-choice").click();
@@ -1408,10 +1410,10 @@ test("chores rotate to a person without a login on completion and undo restores 
   a(".title-editor input[type=date]").value="2099-01-01";
   select(a,'.title-editor select[aria-label="Repeat"]',"week");
   a(".rotate-choice").click();
-  a(".member-choices button").click();
-  a(".member-choices button:last-child").click();
-  assert.equal(a(".member-choices button").dataset.turn,"1");
-  assert.equal(a(".member-choices button:last-child").dataset.turn,"2");
+  a(".title-editor .member-choices button").click();
+  a(".title-editor .member-choices button:last-child").click();
+  assert.equal(a(".title-editor .member-choices button").dataset.turn,"1");
+  assert.equal(a(".title-editor .member-choices button:last-child").dataset.turn,"2");
   add(a,"Dishes");
   await until(()=>a("#chores .task-check"));
   assert.deepEqual(server.data.board.tasks[0].rotation,ids);
@@ -1646,4 +1648,61 @@ test("Google drops patch only event dates with version checks and exclusive all-
   assert.equal(a("#google-event-start").value,"2028-03-02");
   assert.equal(a("#google-event-scope").value,"one");
   assert.equal(writes.length,2);
+});
+
+test("Holiday mode applies selected initials, preserves new tasks, and can be cancelled",async t=>{
+  const server=shared(), kid="bbbbbbbb-1111-4111-8111-111111111111";
+  server.data.owner=true;
+  server.data.members=[{id:kid,profile:true,name:"Kit",letter:"K",colour:"#33b679"}];
+  const a=await client(t,"a",server);
+  a("#settings-toggle").click();
+  await until(()=>a("#family-loading").hidden && !a("#family").hidden);
+  a("#holiday-selected").click();
+  a("#holiday-start").value="2096-02-01";
+  a("#holiday-end").value="2096-02-29";
+  a("#holiday-form").requestSubmit();
+  assert.match(a("#holiday [role=alert]").textContent,/person/);
+  const choice=a("#holiday-people button");
+  assert.equal(choice.textContent,"K");
+  choice.click();
+  a("#holiday-reminders").click();
+  server.data.board.tasks.push({id:14,title:"New task",done:false});
+  server.data.revision++;
+  a("#holiday-form").requestSubmit();
+  await until(()=>server.data.board.holiday);
+  assert.deepEqual(server.data.board.holiday.people,[kid]);
+  assert.equal(server.data.board.holiday.reminders,false);
+  assert.equal(server.data.board.holiday.chores,true);
+  assert.equal(server.data.board.tasks[0].title,"New task");
+  assert.match(a("#holiday-status").textContent,/29 Feb/);
+  a("#holiday-stop").click();
+  await until(()=>a("#holiday-status").textContent==="Off");
+  assert.equal(server.data.board.holiday,null);
+});
+
+test("selected chores stay out of For Me and day-before reminders while personal tasks remain",async t=>{
+  const server=shared(), me="aaaaaaaa-1111-4111-8111-111111111111";
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  const today=win.dayKey(new Date()),tomorrow=win.shiftDate(today,1);
+  server.data.board.holiday={start:today,end:today,chores:true,reminders:false,people:[],zone:"UTC"};
+  server.data.board.holidayChores=["1","2"];
+  server.data.board.tasks=[
+    {id:1,title:"Old chore",done:false,assignee:me,repeat:"day",every:1,anchor:1,dueBy:win.shiftDate(today,-1)},
+    {id:2,title:"Morning chore",done:false,assignee:me,repeat:"day",every:1,anchor:1,dueBy:tomorrow,remind:"10:00",early:true}
+  ];
+  server.data.revision++;
+  server.private.a.board.tasks=[{id:1,title:"Personal errand",done:false,dueBy:today}];
+  await myDay(a);
+  assert.match(a("#for-today ul").textContent,/Personal errand/);
+  assert.doesNotMatch(a("#for-today ul").textContent,/chore/);
+  a("#for-tomorrow button").click();
+  assert.match(a("#for-tomorrow ul").textContent,/Morning chore/);
+  a("#family-list").click();
+  await until(()=>a("#list-title").textContent==="Shared");
+  assert.equal(win.scheduleItems(today).tasks.length,0);
+  assert.equal(win.scheduleItems(tomorrow).tasks.length,1);
+  a("#settings-toggle").click();
+  await until(()=>a("#holiday fieldset").disabled);
+  assert.equal(a("#holiday footer").hidden,true);
 });

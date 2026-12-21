@@ -251,6 +251,27 @@
           </section>
           <section id="family" hidden>
             <h2 id="family-title">Family</h2>
+            <details id="holiday">
+              <summary>Holiday mode <span id="holiday-status"></span></summary>
+              <form id="holiday-form">
+                <fieldset>
+                  <label>Start date<input type="date" id="holiday-start" required></label>
+                  <label>End date<input type="date" id="holiday-end" required></label>
+                  <label>Pause recurring chores<input type="checkbox" id="holiday-chores"></label>
+                  <label>Pause family task reminders<input type="checkbox" id="holiday-reminders"></label>
+                  <div class="holiday-scope" role="group" aria-label="Apply to">
+                    <button type="button" class="quiet-button" id="holiday-all">Everyone</button>
+                    <button type="button" class="quiet-button" id="holiday-selected">Selected people</button>
+                  </div>
+                  <div class="member-choices" id="holiday-people" role="group" aria-label="People on holiday"></div>
+                </fieldset>
+                <div role="alert"></div>
+                <footer>
+                  <button type="button" class="quiet-button" id="holiday-stop">Cancel holiday</button>
+                  <button id="holiday-save">Save</button>
+                </footer>
+              </form>
+            </details>
             <p>In the People view, events follow each person’s colour. Changing a colour also moves matching calendar events.</p>
             <div id="icons"></div>
             <form id="invite" hidden>
@@ -308,7 +329,7 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.36</span>
+        <span class="app-version">v1.37</span>
       </footer>
     </section>
   </main>

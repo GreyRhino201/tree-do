@@ -110,6 +110,100 @@ function actionButton(label, callback) {
   return button;
 }
 
+function displayHoliday(data,roster) {
+  const panel = byId("holiday");
+  const form = byId("holiday-form");
+  const start = byId("holiday-start"), end = byId("holiday-end");
+  const chores = byId("holiday-chores"), reminders = byId("holiday-reminders");
+  const everyone = byId("holiday-all"), selected = byId("holiday-selected");
+  const people = byId("holiday-people"), stop = byId("holiday-stop");
+  const error = form.querySelector("[role=alert]");
+  const today = dayKey(new Date());
+  const saved = data.board?.holiday;
+  const holiday = saved?.end>=today ? saved : null;
+  const active = holiday && holiday.start<=today;
+  panel.hidden = !data.owner && !holiday;
+  panel.open = false;
+  byId("holiday-status").textContent = holiday ?
+    (active ? "Until "+shortDay.format(asDay(holiday.end)) :
+      shortDay.format(asDay(holiday.start))+" – "+shortDay.format(asDay(holiday.end))) : "Off";
+  form.querySelector("fieldset").disabled = !data.owner;
+  form.querySelector("footer").hidden = !data.owner;
+  stop.hidden = !holiday;
+  stop.textContent = active ? "End holiday" : "Cancel holiday";
+  start.value = holiday?.start || today;
+  end.value = holiday?.end || "";
+  start.onchange = ()=>{ end.min = start.value>today ? start.value : today; };
+  start.onchange();
+  chores.checked = holiday?.chores ?? true;
+  reminders.checked = holiday?.reminders ?? true;
+  error.textContent = "";
+  const chosen = new Set(roster.filter(p=>holiday?.people.includes(p.id)).map(p=>p.id));
+  function setEveryone(all) {
+    everyone.setAttribute("aria-pressed",String(all));
+    selected.setAttribute("aria-pressed",String(!all));
+    people.hidden = all;
+  }
+  everyone.onclick = ()=>setEveryone(true);
+  selected.onclick = ()=>setEveryone(false);
+  setEveryone(!holiday?.people.length);
+  people.replaceChildren();
+  for (const person of roster) {
+    const button = actionButton("",()=>{
+      if (chosen.has(person.id)) chosen.delete(person.id);
+      else chosen.add(person.id);
+      button.setAttribute("aria-pressed",String(chosen.has(person.id)));
+    });
+    button.title = memberName(person);
+    button.setAttribute("aria-label",button.title);
+    button.setAttribute("aria-pressed",String(chosen.has(person.id)));
+    button.append(memberIcon(person));
+    people.append(button);
+  }
+
+  async function persist(value) {
+    if (!data.owner || saving || loading) return;
+    saving = true;
+    form.inert = true;
+    error.textContent = "";
+    try {
+      // Merge with the newest tasks, without replacing another holiday edit.
+      const latest = await rpc("family");
+      if (!settingsOpen) return;
+      if (data.id!==latest.id || !latest.owner) throw Error("Family access changed. Reopen Settings.");
+      if (JSON.stringify(latest.board.holiday)!==JSON.stringify(saved)) throw new RevisionConflict();
+      const result = await rpc("family",{action:"save",target:data.id,expected:latest.revision,
+        payload:{...latest.board,holiday:value}});
+      if (data.id!==settingsFamily || !settingsOpen) return;
+      displayHoliday(result,familyMembers(result));
+      if (currentList==="family" && familyId===result.id || currentList==="day" && dayFamily?.id===result.id) {
+        const updated = familyBoard(result.board);
+        if (currentList==="day") dayFamily = {id:result.id,revision:result.revision,board:updated};
+        else { board = updated; revision = result.revision; }
+        members = familyMembers(result);
+        dismissUndo();
+        render();
+      }
+    } catch (e) {
+      error.textContent = e instanceof RevisionConflict ? "Family settings changed. Reopen Settings and try again." : e.message;
+    } finally {
+      saving = false;
+      form.inert = false;
+      if (queuedTab || pendingChecks.size) setTimeout(flushActions,0);
+    }
+  }
+  stop.onclick = ()=>persist(null);
+  form.onsubmit = event=>{
+    event.preventDefault();
+    if (!chores.checked && !reminders.checked) return error.textContent = "Choose what to pause.";
+    if (!people.hidden && !chosen.size) return error.textContent = "Choose at least one person.";
+    if (!validDate(start.value) || !validDate(end.value) || end.value<start.value || end.value<dayKey(new Date()))
+      return error.textContent = "Choose a valid date range.";
+    persist({start:start.value,end:end.value,chores:chores.checked,reminders:reminders.checked,
+      people:people.hidden ? [] : [...chosen],zone:Intl.DateTimeFormat().resolvedOptions().timeZone});
+  };
+}
+
 function displayFamily(data) {
   byId("family-loading").hidden = true;
   byId("invite").hidden = !data.owner;
@@ -118,6 +212,7 @@ function displayFamily(data) {
   byId("family-title").textContent = "Family · " + data.name;
   settingsFamily = data.id;
   const roster = familyMembers(data);
+  displayHoliday(data,roster);
   byId("icons").replaceChildren(...roster.map(person => iconEditor(person, data.owner, data.id, roster)));
   if (data.owner) byId("icons").append(iconEditor(null,true,data.id,roster));
   const people = byId("people");
@@ -159,7 +254,7 @@ async function loadList(scope, params = {}, background = false, navigate = false
       ? await Promise.all([rpc("personal"), rpc("family")])
       : [await rpc(scope, params)];
     if (request !== requestNumber || !userId || (navigate && queuedTab && queuedTab !== scope)) return;
-    if (background && (saving || loading || currentList !== scope)) return;
+    if (background && (settingsOpen || saving || loading || currentList !== scope)) return;
     const roster = scope === "personal" ? [] : familyMembers(shared || data);
     const changed = switching || !board || data.id !== familyId || data.revision !== revision ||
       shared?.revision !== dayFamily?.revision || shared?.id !== dayFamily?.id ||
@@ -267,10 +362,12 @@ async function saveBoard(operation, undo, scope) {
       applyCalendarColumns();
       configureFilters();
     }
-    if (sharedDay) dayFamily = { id: target, revision: result.revision, board: payload };
+    // The family trigger can skip holiday occurrences on any task write.
+    const committed = scope==="family" ? familyBoard(result.board) : payload;
+    if (sharedDay) dayFamily = { id: target, revision: result.revision, board: committed };
     else {
       revision = result.revision;
-      board = payload;
+      board = committed;
     }
     notice.textContent = "";
     byId("retry").hidden = true;
@@ -402,8 +499,17 @@ setInterval(refreshVisible, 30000);
 document.addEventListener("visibilitychange", refreshVisible);
 window.addEventListener("online", refreshVisible);
 
+function pausedChore(source,task,date) {
+  return source.holiday && date>=source.holiday.start && date<=source.holiday.end &&
+    source.holidayChores.has(String(task.id));
+}
+
 function familyBoard(data) {
   const result = validateBoard(data);
+  if (data.holiday) {
+    result.holiday = data.holiday;
+    result.holidayChores = new Set(data.holidayChores || []);
+  }
   if (!result.categories.some(isChores)) appendItem(result.categories,{name:"Chores"});
   return result;
 }

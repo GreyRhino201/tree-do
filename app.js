@@ -749,7 +749,6 @@ function renderCategory(category, tasks, renderTask) {
   const chores = currentList==="family" && isChores(category);
   if (chores) {
     section.id = "chores";
-    addTask.textContent = "+ Add chore";
     addTask.setAttribute("aria-label","Add chore");
   }
   section.dataset.category = id;
@@ -1252,11 +1251,6 @@ function dueControl(host, task, members, chore) {
     choice.setAttribute("aria-label", choice.title + ", colour " + person.colour);
     choice.value = person.id;
     choice.append(memberIcon(person));
-    if (chore) {
-      const caption = document.createElement("span");
-      caption.textContent = person.id===userId ? "Me" : person.name || person.email?.split("@")[0] || person.letter;
-      choice.append(caption);
-    }
     choice.onclick = () => {
       if (turns && !modes.hidden) {
         if (turns.includes(person.id)) turns = turns.filter(id=>id!==person.id);
@@ -1469,7 +1463,7 @@ function renderCalendar() {
   const scheduled = new Map();
   for (const task of board.tasks) {
     if (!matchesFilters(task)) continue;
-    if (!task.dueBy?.startsWith(month)) continue;
+    if (!task.dueBy?.startsWith(month) || pausedChore(board,task,task.dueBy)) continue;
     if (!scheduled.has(task.dueBy)) scheduled.set(task.dueBy, []);
     scheduled.get(task.dueBy).push(task);
   }
@@ -2124,6 +2118,7 @@ function renderDay() {
       const mine = scope==="personal" || task.assignee===(dayPerson || userId);
       const automatic = mine && (task.dueBy ? task.dueBy<=today : Boolean(dayPerson));
       const picked = !dayPerson && picks.has(key);
+      if (pausedChore(source,task,planning || automatic || picked ? today : task.dueBy)) continue;
       if (automatic || picked) total++;
       else if (!planning && (!task.dueBy || task.dueBy>=periods[3].until ||
           !mine)) continue;

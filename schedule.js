@@ -812,7 +812,7 @@ function chooseEntry(entries, key) {
 
 function scheduleItems(key) {
   const tasks = board.tasks.filter(task=>{
-    if (!task.dueBy || task.done || !matchesFilters(task)) return false;
+    if (!task.dueBy || task.done || !matchesFilters(task) || pausedChore(board,task,key)) return false;
     const day = task.remind && task.early ? shiftDate(task.dueBy,-1) : task.dueBy;
     return day===key || task.dueBy===key;
   });
