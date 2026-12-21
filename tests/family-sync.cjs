@@ -1396,13 +1396,22 @@ test("chores rotate to a person without a login on completion and undo restores 
   const ids=["a","b"].map(c=>c.repeat(8)+"-1111-4111-8111-111111111111");
   server.data.members=ids.map((id,i)=>({id,letter:i?"B":"A",colour:"#7986cb",profile:Boolean(i)}));
   const a=await client(t,"a",server);
+  assert.equal(a("#chores .category-icon").textContent,"+ Add chore");
   a("#chores .category-icon").click();
+  assert.equal(a("#task-dialog-title").textContent,"New chore");
   assert.equal(a("#entry-fields").hidden,false);
+  assert.equal(a(".fixed-choice").getAttribute("aria-pressed"),"true");
+  a(".rotate-choice").click();
+  assert.equal(a('.title-editor select[aria-label="Repeat"]').value,"week");
+  a(".fixed-choice").click();
+  assert.equal(a('.title-editor select[aria-label="Repeat"]').value,"");
   a(".title-editor input[type=date]").value="2099-01-01";
   select(a,'.title-editor select[aria-label="Repeat"]',"week");
   a(".rotate-choice").click();
   a(".member-choices button").click();
   a(".member-choices button:last-child").click();
+  assert.equal(a(".member-choices button").dataset.turn,"1");
+  assert.equal(a(".member-choices button:last-child").dataset.turn,"2");
   add(a,"Dishes");
   await until(()=>a("#chores .task-check"));
   assert.deepEqual(server.data.board.tasks[0].rotation,ids);
@@ -1442,4 +1451,45 @@ test("For Me switches to a child's shared assignments and can add a family task 
   a("#day-people button").click();
   assert.match(a("#for-today").textContent,/Private/);
   assert.doesNotMatch(a("#for-today").textContent,/Feed cat/);
+});
+
+test("For Me nests visible parents and groups siblings under one context label on a different day",async t=>{
+  const server=shared();
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  const today=win.dayKey(new Date()),tomorrow=win.shiftDate(today,1);
+  const next=win.forMePeriods(today)[3].first;
+  const assignee="aaaaaaaa-1111-4111-8111-111111111111";
+  server.private.a.board.tasks=[
+    {id:2,parentId:1,title:"Pack boots",done:false,dueBy:today},
+    {id:1,title:"Holiday",done:false,dueBy:today},
+    {id:3,parentId:1,title:"Pack coat",done:false,dueBy:tomorrow},
+    {id:4,parentId:1,title:"Pack hat",done:false,dueBy:tomorrow},
+    {id:5,parentId:3,title:"Check pockets",done:false,dueBy:tomorrow},
+    {id:6,title:"Booking",done:false,dueBy:next},
+    {id:7,parentId:6,title:"Print tickets",done:false,dueBy:win.shiftDate(next,1)}
+  ];
+  server.data.board.tasks=[
+    {id:1,title:"Family trip",done:false},
+    {id:2,parentId:1,title:"Fuel",assignee,done:false,dueBy:today}
+  ];
+  await myDay(a);
+  assert.ok(a('#for-today [data-scope=personal][data-id="1"] > .for-children > [data-id="2"]'));
+  assert.equal(a("#for-today .for-parent").firstChild.textContent,"Family trip");
+  assert.equal(a("#day-summary").textContent,"3 tasks for today");
+  a("#for-tomorrow button").click();
+  assert.equal(a("#for-tomorrow ul").children.length,1);
+  assert.equal(a("#for-tomorrow .for-parent").firstChild.textContent,"Holiday");
+  assert.equal(a("#for-tomorrow .for-parent button"),null);
+  assert.equal(a("#for-tomorrow .for-children").children.length,2);
+  assert.ok(a('#for-tomorrow [data-id="3"] .for-children [data-id="5"]'));
+  a("#for-next button").click();
+  assert.equal(a("#for-next ul").children.length,2);
+  assert.equal(a("#for-next .for-parent").firstChild.textContent,"Booking");
+  a("#search").value="boots";
+  a("#search").dispatchEvent(new win.Event("input"));
+  await until(()=>a("#result-count").textContent==="1");
+  assert.equal(a("#for-today .for-parent").firstChild.textContent,"Holiday");
+  a("#for-today .task-title").click();
+  assert.equal(a("#task").value,"Pack boots");
 });

@@ -141,7 +141,7 @@ function setupQuickEntry({ editor, input, due, priority, category, initial, peop
     toggle.title = open ? "Hide details" : "Show details";
     toggle.setAttribute("aria-label", toggle.title);
   }
-  expand(false);
+  expand(editor.classList.contains("chore-editor"));
   toggle.onclick = () => expand(fields.hidden);
   editor.addEventListener("invalid", event => {
     if (fields.contains(event.target)) expand(true);
@@ -192,7 +192,8 @@ function setupQuickEntry({ editor, input, due, priority, category, initial, peop
     }
     if (event.target === controls.repeat) manual.add("every");
     if (event.target === controls.every) manual.add("repeat");
-    if (event.target.closest(".member-choices, .rotate-choice")) manual.add("assignee");
+    if (event.target.closest(".member-choices, .assignment-modes")) manual.add("assignee");
+    if (event.target.closest(".assignment-modes")) manual.add("repeat");
     if (event.target.matches(".clear-field")) {
       manual.add("remind");
       if (event.target.parentElement.contains(due)) {

@@ -289,6 +289,13 @@ main { position: relative; }
   gap: .25rem;
   border-bottom: 1px solid var(--rule);
 }
+/* Keep Home Screen tabs below the iOS status-bar blur, including sticky Settings. */
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    #lists { padding-top: 10px; }
+    #lists:not([hidden]) + #load-status { top: 10px; }
+  }
+}
 #lists button {
   position: relative;
   display: flex;
@@ -447,6 +454,23 @@ main { position: relative; }
 #day-people button[aria-pressed=true] { background: var(--wash); color: var(--accent); font-weight: 600; }
 #day-people .member-icon { margin: 0; }
 #tasks > ul, .for-me ul { margin: 0; }
+#tasks .for-children {
+  margin: .2rem 0 .35rem .85rem;
+  padding-left: .55rem;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.for-parent {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .1rem .5rem;
+  padding: .25rem .4rem 0 .65rem;
+  color: var(--secondary);
+  font-size: .84rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.for-parent small { font-size: .75rem; font-weight: 400; }
 .for-me .category-heading h2, .for-me .category-fold { width: 100%; }
 .for-me .category-fold small { font-weight: 400; }
 .for-note { display: block; padding: .4rem .5rem .7rem 1.5rem; color: var(--secondary); }
@@ -682,11 +706,49 @@ main { position: relative; }
 .event-colours[data-family=true] button::before { position: absolute; z-index: -1; }
 .event-colours[data-family=true] button:not(:empty)::after { right: 0; top: 0; }
 #schedule-head .colour-heading .member-icon { display: inline-grid; vertical-align: middle; width: 1.25rem; height: 1.25rem; margin-right: .25rem; font-size: .76rem; }
-.rotate-choice, .rotation-order { grid-column: 3; text-align: left; }
+.assignment-modes { grid-column: 3; }
 .rotate-choice { justify-self: start; font-size: .85rem; padding: .3rem .6rem; min-height: 34px; background: var(--wash); }
 .rotate-choice[aria-pressed=true] { color: var(--on-accent); background: var(--accent); }
 .rotate-choice[aria-pressed=true]::before { content: "✓ "; }
-.rotation-order { color: var(--secondary); overflow-wrap: anywhere; }
+#chores > .category-heading > .category-icon {
+  flex: none; width: auto; min-height: 44px; margin-block: .2rem;
+  padding: 0 .85rem; font-size: .92rem; font-weight: 600;
+  color: var(--on-accent); background: var(--accent);
+}
+#task-dialog:has(#task-expand):has(.chore-editor) {
+  margin-block: clamp(.5rem, 50dvh - 19rem, 28dvh) auto;
+  max-height: min(96dvh, 100dvh - 1rem);
+}
+.chore-editor { --field-height: 2.75rem; }
+.chore-editor .due-panel, .chore-editor .task-category { --field-height: 2.75rem; }
+.chore-editor #task { min-height: 46px; }
+.chore-editor .assignment-row { order: -1; margin-block: .15rem; }
+.chore-editor .assignment-modes {
+  display: flex; padding: .18rem; gap: .15rem; background: var(--wash); border-radius: .65rem;
+}
+.chore-editor .assignment-modes button {
+  flex: 1; background: transparent; color: var(--secondary); font-size: .9rem;
+  min-height: 40px; padding: .2rem; font-weight: 500;
+}
+.chore-editor .assignment-modes button[aria-pressed=true] {
+  background: var(--surface); color: var(--accent); font-weight: 650;
+}
+.chore-editor .rotate-choice[aria-pressed=true]::before { content: none; }
+.chore-editor .member-choices { grid-area: 2 / 1 / auto / -1; gap: .4rem; padding: .15rem 0; }
+.chore-editor .member-choices button {
+  display: flex; flex: 0 1 auto; gap: .4rem; max-width: 100%; padding: .35rem .65rem .35rem .35rem;
+  background: var(--page); color: var(--text); font-weight: 550; font-size: .88rem;
+}
+.chore-editor .member-choices button > span:last-child {
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.chore-editor .member-choices .member-icon { width: 2.1rem; height: 2.1rem; flex-basis: 2.1rem; font-size: 1rem; }
+.member-choices button[data-turn] { position: relative; }
+.member-choices button[data-turn]::after {
+  content: attr(data-turn); position: absolute; right: -.2rem; top: -.35rem;
+  background: var(--accent); color: var(--on-accent); border-radius: .38rem;
+  min-width: 1.15rem; line-height: 1.15rem; font-size: .74rem; font-weight: 700;
+}
 #notifications input[type=time] {
   flex: 1; min-width: 0; width: 0; font-size: 1rem; border-radius: .45rem; border: 1px solid var(--border);
   color: var(--text); background: var(--surface); min-height: 40px; padding: .3rem;

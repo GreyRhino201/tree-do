@@ -495,12 +495,13 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
   const inDay = currentList === "day";
   const initial = task || { categoryId, dueBy: inDay ? dayKey(new Date()) : calendar.hidden ? undefined : selectedDay,
     assignee: inDay && dayPerson ? dayPerson : mine.checked ? userId : undefined };
-  document.querySelector("#task-dialog-title").textContent = task ? "Edit task" : parent ? "New subtask" : "New task";
+  const chore = scope==="family" && !parent && source.categories.some(c=>c.id===initial.categoryId && isChores(c));
+  document.querySelector("#task-dialog-title").textContent = chore ? (task ? "Edit chore" : "New chore") : task ? "Edit task" : parent ? "New subtask" : "New task";
   const editor = document.createElement("form");
   const input = document.createElement("input");
   const submit = document.createElement("button");
   const cancel = document.createElement("button");
-  editor.className = "title-editor";
+  editor.className = chore ? "title-editor chore-editor" : "title-editor";
   if (parent) {
     const context = document.createElement("small");
     context.textContent = "Under " + parent.title;
@@ -511,7 +512,7 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
     origin.textContent = scope === "family" ? "Family · Shared task" : "Personal · Only you";
     editor.append(origin);
   }
-  const due = dueControl(editor, initial, scope === "family" ? members : []);
+  const due = dueControl(editor, initial, scope === "family" ? members : [], chore);
   const priority = document.createElement("select");
   priority.id = "task-priority";
   priority.add(new Option("None", ""));
@@ -546,11 +547,12 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
   input.type = "text";
   input.id = "task";
   input.value = task?.title || "";
-  if (!input.placeholder) input.placeholder = "Task name";
+  if (chore) input.placeholder = "Chore name";
+  else if (!input.placeholder) input.placeholder = "Task name";
   input.maxLength = 200;
   input.required = true;
-  input.setAttribute("aria-label", "Task name");
-  submit.textContent = task ? "Save" : "Add task";
+  input.setAttribute("aria-label", chore ? "Chore name" : "Task name");
+  submit.textContent = task ? "Save" : chore ? "Add chore" : "Add task";
   cancel.type = "button";
   cancel.textContent = "Cancel";
   cancel.onclick = closeTaskDialog;
@@ -612,7 +614,7 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
     if (!editor.isConnected) return;
     if (!saved) {
       editor.inert = false;
-      submit.textContent = task ? "Save" : "Add task";
+      submit.textContent = task ? "Save" : chore ? "Add chore" : "Add task";
       error.textContent = notice.textContent || "Couldn’t save. Try again.";
       return;
     }
@@ -731,7 +733,11 @@ function renderCategory(category, tasks, renderTask) {
   const edit = categoryButton("✎", categoryNames.has(id) ? "Cancel editing " + name : "Edit " + name);
   const rows = document.createElement("ul");
   const chores = currentList==="family" && isChores(category);
-  if (chores) section.id = "chores";
+  if (chores) {
+    section.id = "chores";
+    addTask.textContent = "+ Add chore";
+    addTask.setAttribute("aria-label","Add chore");
+  }
   section.dataset.category = id;
   header.className = "category-heading";
   const fold = document.createElement("button");
@@ -754,10 +760,7 @@ function renderCategory(category, tasks, renderTask) {
   section.append(header);
 
   addTask.setAttribute("aria-haspopup", "dialog");
-  addTask.onclick = () => {
-    openTaskDialog({ categoryId: id });
-    if (chores && taskDialog.open) document.querySelector("#task-expand").click();
-  };
+  addTask.onclick = () => openTaskDialog({ categoryId: id });
 
   edit.textContent = categoryNames.has(id) ? (id ? "Cancel" : "Done") : (id ? "Edit" : "Sort");
   edit.classList.add("category-edit");
@@ -1113,7 +1116,7 @@ const shortDay = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "shor
 const fullDay = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" });
 const monthName = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" });
 
-function dueControl(host, task, members) {
+function dueControl(host, task, members, chore) {
   const panel = document.createElement("div");
   const label = document.createElement("label");
   const input = document.createElement("input");
@@ -1159,27 +1162,49 @@ function dueControl(host, task, members) {
   rotate.type = "button";
   rotate.className = "rotate-choice quiet-button";
   rotate.textContent = "Rotate";
-  const hint = document.createElement("small");
-  hint.className = "rotation-order";
+  const modes = document.createElement("div");
+  modes.className = "assignment-modes";
+  modes.setAttribute("role","group");
+  modes.setAttribute("aria-label","Assignment");
+  const fixed = document.createElement("button");
+  fixed.type = "button";
+  fixed.textContent = "Fixed";
+  fixed.className = "fixed-choice";
+  fixed.hidden = !chore;
+  modes.append(fixed,rotate);
   let turns = task.rotation ? [...task.rotation] : null;
+  let suggestedWeek = false;
+  fixed.onclick = ()=>{
+    turns = null;
+    if (suggestedWeek) repeat.value = "";
+    suggestedWeek = false;
+    update();
+  };
   rotate.onclick = ()=>{
-    turns = turns ? null : assignee ? [assignee] : [];
-    markChoice();
+    if (turns && !chore) return fixed.onclick();
+    if (!repeat.value) {
+      repeat.value = "week";
+      suggestedWeek = true;
+    }
+    turns ??= assignee ? [assignee] : [];
+    update();
   };
   function markChoice() {
-    rotate.hidden = !repeat.value || members.length<2;
-    const rotating = turns && !rotate.hidden;
-    rotate.setAttribute("aria-pressed",String(Boolean(rotating)));
-    hint.hidden = !rotating;
-    if (rotating) {
-      hint.textContent = turns.length<2 ? "Pick at least two people in turn order." :
-        turns.map(id=>{
-          const p = members.find(person=>person.id===id);
-          return (p?.name || p?.letter || "?")+(id===assignee ? " (now)" : "");
-        }).join(" → ");
-    }
+    modes.hidden = members.length<2 || (!chore && !repeat.value);
+    const rotating = Boolean(turns && !modes.hidden);
+    fixed.setAttribute("aria-pressed",String(!rotating));
+    rotate.setAttribute("aria-pressed",String(rotating));
     for (const choice of choices.children) {
-      choice.setAttribute("aria-pressed",String(rotating ? turns.includes(choice.value) : choice.value===assignee));
+      const index = rotating ? turns.indexOf(choice.value) : -1;
+      choice.setAttribute("aria-pressed",String(rotating ? index>=0 : choice.value===assignee));
+      if (index>=0) {
+        const turn = (index-turns.indexOf(assignee)+turns.length)%turns.length+1;
+        choice.dataset.turn = turn;
+        choice.setAttribute("aria-description","Turn "+turn);
+      } else {
+        delete choice.dataset.turn;
+        choice.removeAttribute("aria-description");
+      }
     }
   }
   fields.innerHTML = `
@@ -1192,12 +1217,15 @@ function dueControl(host, task, members) {
     <label hidden>When <select aria-label="Reminder day"><option>On due date</option><option>Day before</option></select></label>`;
   const [repeat, every, remind, early] = fields.querySelectorAll("input,select");
   remind.closest(".clearable").append(removeTime);
-  fields.append(assignment,rotate,hint);
+  if (chore) assignment.insertBefore(modes,choices);
+  else fields.append(modes);
+  fields.append(assignment);
   repeat.value = task.repeat || "";
   every.value = task.every || 1;
   remind.value = task.remind || "";
   early.selectedIndex = task.early ? 1 : 0;
-  every.oninput = input.onchange = repeat.onchange = remind.oninput = update;
+  input.onchange = remind.oninput = update;
+  every.oninput = repeat.onchange = ()=>{ suggestedWeek = false; update(); };
   update();
 
   if (!members.some(person => person.id === assignee)) assignee = "";
@@ -1208,8 +1236,13 @@ function dueControl(host, task, members) {
     choice.setAttribute("aria-label", choice.title + ", colour " + person.colour);
     choice.value = person.id;
     choice.append(memberIcon(person));
+    if (chore) {
+      const caption = document.createElement("span");
+      caption.textContent = person.id===userId ? "Me" : person.name || person.email?.split("@")[0] || person.letter;
+      choice.append(caption);
+    }
     choice.onclick = () => {
-      if (turns && !rotate.hidden) {
+      if (turns && !modes.hidden) {
         if (turns.includes(person.id)) turns = turns.filter(id=>id!==person.id);
         else turns.push(person.id);
         if (!turns.includes(assignee)) assignee = turns[0] || "";
@@ -1221,6 +1254,7 @@ function dueControl(host, task, members) {
   assignment.hidden = !members.length;
   markChoice();
   function update() {
+    if (!repeat.value) turns = null;
     every.parentElement.hidden = !repeat.value;
     every.required = Boolean(repeat.value);
     every.disabled = !repeat.value;
@@ -1242,7 +1276,7 @@ function dueControl(host, task, members) {
       anchor: repeat.value ? (task.dueBy === input.value && task.anchor || Number(input.value.slice(-2))) : undefined,
       remind: remind.value || undefined, early: remind.value && early.selectedIndex === 1 || undefined,
       assignee: assignee || undefined,
-      rotation: !rotate.hidden && turns || undefined
+      rotation: !modes.hidden && turns || undefined
     };
   };
   host.append(panel);
@@ -1763,6 +1797,102 @@ function forMeEvent(scope,date,event,external,showDate) {
   return row;
 }
 
+function forMeTask(entry) {
+  const {scope,task,sourceLabel,key,picked,automatic} = entry;
+  const row = document.createElement("div");
+  row.className = "task-content";
+
+  const title = document.createElement("button");
+  title.className = "task-title";
+  title.textContent = task.title;
+  title.setAttribute("aria-haspopup", "dialog");
+  title.onclick = () => openTaskDialog({ task, scope });
+  if (!task.parentId) {
+    const origin = document.createElement("small");
+    origin.textContent = sourceLabel;
+    title.append(origin);
+  }
+  if (task.dueBy) {
+    const badge = document.createElement("time");
+    badge.className = "due-label";
+    badge.dateTime = task.dueBy;
+    title.append(badge);
+    describeDue(badge, task);
+    title.removeAttribute("aria-label");
+  }
+  const action = document.createElement("button");
+  if (planning) {
+    action.className = "day-pick quiet-button";
+    action.disabled = Boolean(automatic);
+    action.textContent = automatic || picked ? "✓" : "+";
+    action.setAttribute("aria-pressed", String(Boolean(automatic || picked)));
+    action.setAttribute("aria-label", (automatic ? "Due automatically: " : picked ? "Remove from Today: " : "Add to Today: ") + task.title);
+    action.onclick = () => save((tasks, categories, changed, next) => setPick(next, key, !picked));
+  } else {
+    action.className = "task-check";
+    action.setAttribute("aria-label", "Complete " + task.title);
+    bindCompletion(action, task, scope);
+  }
+  row.append(action, title);
+  appendPriority(row, task);
+  if (scope === "family") appendMember(row, task);
+  return row;
+}
+
+// Build a separate tree for each displayed day. Task objects belong to one
+// board, so equal numeric IDs from Personal and Family never share a branch.
+function forMeTrees(entries) {
+  const dates = new Map();
+  for (const entry of entries) {
+    const date = entry.date;
+    if (!dates.has(date)) dates.set(date,new Map());
+    let siblings = dates.get(date);
+    for (const task of [...entry.parents,entry.task]) {
+      if (!siblings.has(task)) siblings.set(task,{task,sourceLabel:entry.sourceLabel,children:new Map()});
+      const node = siblings.get(task);
+      if (task===entry.task) node.entry = entry;
+      siblings = node.children;
+    }
+  }
+
+  function branch({task,sourceLabel,entry,children}) {
+    const row = document.createElement("li");
+    if (entry) {
+      row.dataset.scope = entry.scope;
+      row.dataset.id = task.id;
+      row.append(forMeTask(entry));
+    } else {
+      const context = document.createElement("div");
+      context.className = "for-parent";
+      context.textContent = task.title;
+      if (!task.parentId) {
+        const origin = document.createElement("small");
+        origin.textContent = sourceLabel;
+        context.append(origin);
+      }
+      row.append(context);
+    }
+    if (children.size) {
+      const nested = document.createElement("ul");
+      nested.className = "for-children";
+      nested.setAttribute("aria-label","Subtasks of "+task.title);
+      for (const child of children.values()) nested.append(branch(child));
+      row.append(nested);
+    }
+    return row;
+  }
+
+  const roots = [];
+  for (const [date,trees] of dates) {
+    for (const tree of trees.values()) roots.push({date,minute:-2,row:branch(tree)});
+  }
+  return roots;
+}
+
+function updateForMeCount() {
+  document.getElementById("result-count").textContent = String(list.querySelectorAll("li[data-id], .for-event").length);
+}
+
 function forMeSection(period,entries,query) {
   const {id,label,first,until} = period;
   const section = document.createElement("section");
@@ -1817,7 +1947,7 @@ function forMeSection(period,entries,query) {
     note.textContent = failed ? "Some calendar entries couldn’t load." : items.length ? "" :
       pending ? "Loading calendar…" : query || filtering() ? "No matches" : "Nothing planned";
     note.hidden = !note.textContent;
-    if (query && section.isConnected) document.getElementById("result-count").textContent = String(list.querySelectorAll("li").length);
+    if (query && section.isConnected) updateForMeCount();
   }
   function show(open,animate) {
     if (open) {
@@ -1875,13 +2005,14 @@ function renderDay() {
       let root = task;
       while (root.parentId) {
         root = tasks.get(root.parentId);
-        parents.unshift(root.title);
+        parents.unshift(root);
       }
-      const path = [scope === "family" ? "Family" : "Personal", categories.get(root.categoryId), ...parents]
+      const sourceLabel = [scope==="family" ? "Family" : "Personal",categories.get(root.categoryId)]
         .filter(Boolean).join(" › ");
-      const haystack = normalize(task.title + " " + path);
+      const haystack = normalize([task.title,sourceLabel,...parents.map(parent=>parent.title)].join(" "));
       if (!query.split(/\s+/).every(word => haystack.includes(word))) continue;
-      entries.push({ scope, task, path, key, picked, automatic });
+      const date = planning || automatic || picked ? today : task.dueBy;
+      entries.push({scope,task,parents,sourceLabel,key,picked,automatic,date});
     }
   }
   entries.sort((a, b) => displayOrder(a.task, b.task));
@@ -1894,55 +2025,13 @@ function renderDay() {
   document.querySelector("#day-summary").textContent = total + (total === 1 ? " task" : " tasks") + " for today";
   searchStatus.hidden = !planning || entries.length > 0;
   searchStatus.textContent = query || filtering() ? "No matches. Try clearing search or filters." : "No open tasks to choose from.";
-  const rows = document.createElement("ul");
-  for (const entry of entries) {
-    const {scope,task,path,key,picked,automatic} = entry;
-    const row = document.createElement("li");
-    row.className = "task-content";
-    row.dataset.scope = scope;
-    row.dataset.id = task.id;
-    const title = document.createElement("button");
-    title.className = "task-title";
-    title.textContent = task.title;
-    title.setAttribute("aria-haspopup", "dialog");
-    title.onclick = () => openTaskDialog({ task, scope });
-    const origin = document.createElement("small");
-    origin.title = path;
-    origin.textContent = path;
-    title.append(origin);
-    if (task.dueBy) {
-      const badge = document.createElement("time");
-      badge.className = "due-label";
-      badge.dateTime = task.dueBy;
-      title.append(badge);
-      describeDue(badge, task);
-      title.removeAttribute("aria-label");
-    }
-    const action = document.createElement("button");
-    if (planning) {
-      action.className = "day-pick quiet-button";
-      action.disabled = Boolean(automatic);
-      action.textContent = automatic || picked ? "✓" : "+";
-      action.setAttribute("aria-pressed", String(Boolean(automatic || picked)));
-      action.setAttribute("aria-label", (automatic ? "Due automatically: " : picked ? "Remove from Today: " : "Add to Today: ") + task.title);
-      action.onclick = () => save((tasks, categories, changed, next) => setPick(next, key, !picked));
-    } else {
-      action.className = "task-check";
-      action.setAttribute("aria-label", "Complete " + task.title);
-      bindCompletion(action, task, scope);
-    }
-    row.append(action, title);
-    appendPriority(row, task);
-    if (scope === "family") appendMember(row, task);
-    if (planning) rows.append(row);
-    else {
-      entry.row = row;
-      entry.date = automatic || picked ? today : task.dueBy;
-      entry.minute = -2;
-    }
+  const trees = forMeTrees(entries);
+  if (planning) {
+    const rows = document.createElement("ul");
+    rows.append(...trees.map(tree=>tree.row));
+    return list.replaceChildren(rows);
   }
-  if (planning) return list.replaceChildren(rows);
   list.replaceChildren(...periods.map(period=>forMeSection(period,
-    entries.filter(entry=>entry.date>=period.first && entry.date<period.until),query)));
-  if (query) document.getElementById("result-count").textContent = String(list.querySelectorAll("li").length);
+    trees.filter(tree=>tree.date>=period.first && tree.date<period.until),query)));
+  if (query) updateForMeCount();
 }
