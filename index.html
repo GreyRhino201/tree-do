@@ -308,10 +308,23 @@
       </div>
       <div class="row account-row"><span id="identity"></span><button class="quiet-button" id="logout" type="button">Sign out</button></div>
       <footer class="app-footer">
-        <span class="app-version">v1.35</span>
+        <span class="app-version">v1.36</span>
       </footer>
     </section>
   </main>
+  <dialog id="reschedule" aria-labelledby="reschedule-heading">
+    <header>
+      <h2 tabindex="-1" autofocus id="reschedule-heading">Reschedule</h2>
+      <button class="quiet-button" type="button" aria-label="Close">×</button>
+    </header>
+    <div id="reschedule-name"></div>
+    <form>
+      <div id="date-presets"></div>
+      <label>Pick a date<input type="date" required></label>
+      <div role="alert"></div>
+      <button>Set date</button>
+    </form>
+  </dialog>
   <dialog id="task-dialog" aria-labelledby="task-dialog-title">
     <header>
       <h2 id="task-dialog-title" tabindex="-1" autofocus></h2>

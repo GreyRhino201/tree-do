@@ -321,6 +321,17 @@ function setPattern(draft) {
       clock.value=hour*60+minute;
     }
   }
+  if (draft.drop) {
+    const {start,finish,from,to} = draft.drop;
+    const adjusted = shiftDate(draft.base.start,daysBetween(draft.fields.start,start));
+    eventField("start").value = adjusted;
+    eventField("end").value = shiftDate(adjusted,daysBetween(start,finish));
+    googleRangeFields.sync();
+    if (!draft.allDay) {
+      googleClocks.from.value = from;
+      googleClocks.to.value = to;
+    }
+  }
   draft.startInstant=whole && !draft.allDay ? new Date(series.start.dateTime) : draft.start;
   draft.endInstant=whole && !draft.allDay ? new Date(series.end.dateTime) : draft.end;
   eventField("pattern").hidden=Boolean(draft.edit?.recurring && scopeField.value==="one");
@@ -368,7 +379,43 @@ function editedRule(draft) {
   return rule;
 }
 
-function googleDetail(event, family = currentList==="family" ? familyId : null) {
+// Calendar drops and the full editor share midnight and DST handling.
+function googleEventTimes(allDay,start,end,from,to,originalStart,originalEnd) {
+  if (allDay) end = shiftDate(end,1);
+  else {
+    start = calendarInstant(start,from,originalStart).toISOString();
+    if (to==="24:00") {
+      end = shiftDate(end,1);
+      to = "00:00";
+    }
+    end = calendarInstant(end,to,originalEnd).toISOString();
+  }
+  if (end<=start) throw Error("Choose an end after the start.");
+  return {start,end};
+}
+
+async function dropGoogleEvent(source,range) {
+  const family = currentList==="family" ? familyId : null;
+  const {id,etag,key,recurring} = source.edit;
+  if (recurring) return googleDetail(source,family,range);
+  const event = {id,etag};
+  saving = true;
+  try {
+    Object.assign(event,googleEventTimes(source.allDay,range.start,range.finish,clockTime(range.from),
+      clockTime(range.to),new Date(source.start),new Date(source.end)));
+    await googleRequest("update",{family,key,event});
+    notice.textContent = "";
+    refreshGoogleEvents();
+  } catch (error) {
+    showFailure(error);
+    reloadGoogle();
+  } finally {
+    saving = false;
+    if (queuedTab || pendingChecks.size) setTimeout(flushActions,0);
+  }
+}
+
+function googleDetail(event, family = currentList==="family" ? familyId : null, drop = null) {
   const {edit,allDay=false} = event;
   const start = allDay ? asDay(event.start) : new Date(event.start);
   const end = allDay ? asDay(shiftDate(event.end,-1)) : new Date(event.end);
@@ -379,7 +426,7 @@ function googleDetail(event, family = currentList==="family" ? familyId : null) 
   };
   googleColour.reset(event,Boolean(family));
   eventField("colour").hidden = !edit;
-  selectedEvent = {edit,allDay,fields,start,end,colorId:googleColour.value,family};
+  selectedEvent = {edit,allDay,fields,start,end,drop,colorId:googleColour.value,family};
   googleEditor.inert=false;
   eventField("title").value=edit ? fields.title : "";
   eventField("title").closest("label").hidden=eventField("title").disabled=!edit;
@@ -459,22 +506,11 @@ async function changeGoogleEvent(remove) {
       if (!allDay) event.zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
     }
     if (allDay!==draft.allDay || ["start","end","from","to"].some(name => value(name)!==draft.base[name])) {
-      if (allDay) {
-        event.start = value("start");
-        event.end = shiftDate(value("end"),1);
-      } else {
-        try {
-          event.start = calendarInstant(value("start"),value("from"),draft.startInstant).toISOString();
-          const midnight = value("to")==="24:00";
-          const endDay = midnight ? shiftDate(value("end"),1) : value("end");
-          event.end = calendarInstant(endDay,midnight ? "00:00" : value("to"),draft.endInstant).toISOString();
-        } catch (e) {
-          error.textContent = e.message;
-          return;
-        }
-      }
-      if (event.end<=event.start) {
-        error.textContent = "Choose an end after the start.";
+      try {
+        Object.assign(event,googleEventTimes(allDay,value("start"),value("end"),value("from"),value("to"),
+          draft.startInstant,draft.endInstant));
+      } catch (e) {
+        error.textContent = e.message;
         return;
       }
     }

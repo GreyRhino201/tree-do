@@ -78,7 +78,7 @@ function filterTasks() {
     const branch = row.querySelector(":scope > .task-branch");
     const children = branch?.firstElementChild;
     const descendantMatches = children ? [...children.children].map(child => matches(child, terms)).some(Boolean) : false;
-    const title = normalize(row.dataset.title);
+    const title = query ? normalize(row.dataset.title) : "";
     const titleMatches = matchesFilters(row.dataset) && terms.every(word => title.includes(word));
     if (query && titleMatches) count++;
     if (children) {
@@ -158,13 +158,13 @@ clearSearch.onclick = () => {
 search.oninput = () => {
   const scrolled = search.closest(".task-search").getBoundingClientRect().top <= 0;
   updateSearch();
-  if (scrolled) search.closest(".task-search").scrollIntoView({ block: "start" });
+  if (scrolled) search.closest(".task-search").scrollIntoView?.({ block: "start" });
 };
 document.addEventListener("keydown", event => {
-  if (document.querySelector("dialog[open]") || !document.querySelector("#settings-page").hidden) return;
+  if (!board || loading || settingsOpen || document.querySelector("dialog[open]")) return;
   if (!filters.hidden) return;
   if (event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
-  if (event.key === "/" && !event.target.matches("input, textarea, [contenteditable]")) {
+  if (event.key === "/" && !event.target.matches("input, textarea, select, [contenteditable]")) {
     event.preventDefault();
     if (!calendar.hidden) showCalendar(false);
     showSearch(true);
@@ -212,12 +212,12 @@ function enableSwipe(row, content, options, actions, complete) {
   options.onclick = () => {
     const open = actions.inert;
     reveal(open);
-    if (open) complete.focus();
+    if (open) complete.focus({preventScroll:true});
   };
   actions.parentElement.addEventListener("keydown", event => {
     if (event.key === "Escape" && !actions.inert) {
       close();
-      options.focus();
+      options.focus({preventScroll:true});
     }
   });
   const toggleThreshold = () => Math.min(96, content.offsetWidth * 0.3);
@@ -397,6 +397,10 @@ function validateBoard(data) {
       throw new Error("Invalid task");
     }
     const clean = { id: task.id, title: task.title, done: task.done };
+    if (task.notes != null) {
+      if (typeof task.notes !== "string" || task.notes.length>4000) throw Error("Invalid notes");
+      if (task.notes.trim()) clean.notes = task.notes.trim();
+    }
     if (task.priority != null) {
       if (!priorities.includes(task.priority)) throw Error("Invalid priority");
       clean.priority = task.priority;
@@ -496,7 +500,9 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
   const initial = task || { categoryId, dueBy: inDay ? dayKey(new Date()) : calendar.hidden ? undefined : selectedDay,
     assignee: inDay && dayPerson ? dayPerson : mine.checked ? userId : undefined };
   const chore = scope==="family" && !parent && source.categories.some(c=>c.id===initial.categoryId && isChores(c));
-  document.querySelector("#task-dialog-title").textContent = chore ? (task ? "Edit chore" : "New chore") : task ? "Edit task" : parent ? "New subtask" : "New task";
+  const kind = chore ? "chore" : parent ? "subtask" : "task";
+  const saveLabel = task ? "Save" : chore ? "Add chore" : "Add task";
+  document.querySelector("#task-dialog-title").textContent = (task ? "Edit " : "New ") + kind;
   const editor = document.createElement("form");
   const input = document.createElement("input");
   const submit = document.createElement("button");
@@ -544,6 +550,14 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
     editor, input, due, priority, category, initial,
     people: scope === "family" ? members : [], categories: parent ? [] : source.categories
   });
+  const notes = document.createElement("textarea");
+  notes.id = "task-notes";
+  notes.placeholder = "Notes";
+  notes.setAttribute("aria-label","Task notes");
+  notes.rows = 2;
+  notes.maxLength = 4000;
+  notes.value = task?.notes || "";
+  (editor.querySelector(".entry-fields") || editor).append(notes);
   input.type = "text";
   input.id = "task";
   input.value = task?.title || "";
@@ -552,7 +566,7 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
   input.maxLength = 200;
   input.required = true;
   input.setAttribute("aria-label", chore ? "Chore name" : "Task name");
-  submit.textContent = task ? "Save" : chore ? "Add chore" : "Add task";
+  submit.textContent = saveLabel;
   cancel.type = "button";
   cancel.textContent = "Cancel";
   cancel.onclick = closeTaskDialog;
@@ -570,7 +584,7 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
     }
     const destination = Number(category.value);
     const moving = task && category.value !== "" && !inCategory(task, destination);
-    const details = { ...due.details(), priority: priority.value || undefined };
+    const details = { ...due.details(), priority: priority.value || undefined, notes: notes.value.trim() || undefined };
     if (details.rotation && details.rotation.length<2) {
       error.textContent = "Choose at least two people or turn off Rotate.";
       return;
@@ -600,7 +614,7 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
       if (JSON.stringify(details.rotation)!==JSON.stringify(task.rotation) || details.assignee!==task.assignee) {
         requireUnchanged(JSON.stringify(item.rotation)===JSON.stringify(task.rotation) && item.assignee===task.assignee);
       }
-      if (Object.keys(details).some(key => !["rotation","assignee","priority"].includes(key) && details[key] !== task[key]) || dueBy !== task.dueBy) {
+      if (Object.keys(details).some(key => !["rotation","assignee","priority","notes"].includes(key) && details[key] !== task[key]) || dueBy !== task.dueBy) {
         for (const key of ["dueBy","repeat","every","anchor","remind","early"]) requireUnchanged(item[key] === task[key]);
       }
       editField(item, task, "dueBy", dueBy);
@@ -614,7 +628,7 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
     if (!editor.isConnected) return;
     if (!saved) {
       editor.inert = false;
-      submit.textContent = task ? "Save" : chore ? "Add chore" : "Add task";
+      submit.textContent = saveLabel;
       error.textContent = notice.textContent || "Couldn’t save. Try again.";
       return;
     }
@@ -878,7 +892,7 @@ function render() {
     const complete = document.createElement("button");
     const remove = document.createElement("button");
     row.dataset.id = task.id;
-    row.dataset.title = task.title;
+    row.dataset.title = [task.title,task.notes].filter(Boolean).join(" ");
     row.dataset.assignee = task.assignee || "";
     row.dataset.dueBy = task.dueBy || "";
     row.dataset.priority = task.priority || "";
@@ -890,8 +904,7 @@ function render() {
     actions.setAttribute("aria-hidden", "true");
     title.className = "task-title";
     title.type = "button";
-    title.textContent = task.title;
-    title.setAttribute("aria-label", (task.done ? "Completed. " : "") + "Edit " + task.title);
+    fillTaskTitle(title,task);
     if (task.dueBy) {
       const badge = document.createElement("time");
       badge.dateTime = task.dueBy;
@@ -935,8 +948,11 @@ function render() {
         date.append(progress);
       } else content.append(progress);
     }
+    labelTaskButton(title,task);
     content.append(options);
-    actions.append(complete, remove);
+    actions.append(complete);
+    if (!task.done) actions.append(rescheduleButton(task,currentList));
+    actions.append(remove);
     surface.append(content, actions);
     enableSwipe(row, content, options, actions, complete);
     row.append(surface);
@@ -1292,7 +1308,7 @@ function dueControl(host, task, members, chore) {
   return input;
 }
 
-function describeDue(badge, task) {
+function describeDue(badge, task, omitDate = false) {
   const today = dayKey(new Date());
   const date = asDay(task.dueBy);
   const overdue = !task.done && task.dueBy < today;
@@ -1300,21 +1316,93 @@ function describeDue(badge, task) {
   const text = task.dueBy === today ? "today" :
     shortDay.format(date) + (year === today.slice(0, 4) ? "" : " " + year);
   const progress = badge.querySelector(".task-progress");
-  badge.textContent = (overdue ? "Overdue · " : "Due ") + text;
+  const details = omitDate ? [] : [(overdue ? "Overdue · " : "Due ") + text];
   if (task.repeat) {
     const frequency = { day: "Daily", week: "Weekly", month: "Monthly", year: "Yearly" };
-    badge.textContent += " · ↻ " + (task.every === 1 ? frequency[task.repeat] : "Every " + task.every + " " + task.repeat + "s");
+    details.push("↻ " + (task.every === 1 ? frequency[task.repeat] : "Every " + task.every + " " + task.repeat + "s"));
   }
   if (task.rotation) {
     const next = task.rotation[(task.rotation.indexOf(task.assignee)+1)%task.rotation.length];
     const person = members.find(p=>p.id===next);
-    if (person) badge.textContent += " · Next "+(person.name || person.letter);
+    if (person) details.push("Next "+(person.name || person.letter));
   }
-  if (task.remind) badge.textContent += " · " + task.remind + (task.early ? " day before" : "");
+  if (task.remind) details.push(task.remind + (task.early ? " day before" : ""));
+  badge.textContent = details.join(" · ");
   if (progress) badge.append(progress);
   badge.classList.toggle("late", overdue);
-  badge.parentElement.setAttribute("aria-label", (task.done ? "Completed. " : "") +
-    "Edit " + task.title + ", " + badge.textContent);
+}
+
+function fillTaskTitle(button,task) {
+  button.textContent = task.title;
+  if (!task.notes) return;
+  const preview = document.createElement("span");
+  preview.className = "note-preview";
+  preview.textContent = task.notes;
+  button.append(preview);
+}
+
+const reschedule = document.getElementById("reschedule");
+function rescheduleButton(task,scope) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "reschedule-task quiet-button";
+  button.title = "Reschedule";
+  button.setAttribute("aria-label","Reschedule "+task.title);
+  button.setAttribute("aria-haspopup","dialog");
+  button.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M9 15h6m-2.5-2.5L15 15l-2.5 2.5"/></svg>';
+  button.onclick = ()=>openReschedule(task,scope);
+  return button;
+}
+
+function openReschedule(task,scope) {
+  if (saving || loading) return;
+  closeOpenRow?.();
+  const form = reschedule.querySelector("form");
+  const date = form.querySelector("input");
+  const error = form.querySelector("[role=alert]");
+  const presets = document.getElementById("date-presets");
+  const today = dayKey(new Date());
+  const day = weekday(today);
+  document.getElementById("reschedule-name").textContent = task.title;
+  reschedule.querySelector("header button").onclick = ()=>reschedule.close();
+  reschedule.oncancel = event=>{ if (saving) event.preventDefault(); };
+  date.value = task.dueBy || today;
+  error.textContent = "";
+  presets.replaceChildren();
+  const choices = [["Tomorrow",1],["Weekend",day<5 ? 5-day : 12-day],["Next week",7-day]];
+  for (const [label,offset] of choices) {
+    const target = shiftDate(today,offset);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    const hint = document.createElement("small");
+    hint.textContent = shortDay.format(asDay(target));
+    button.append(hint);
+    button.onclick = ()=>apply(target);
+    presets.append(button);
+  }
+  async function apply(target) {
+    if (saving || loading || !validDate(target)) return;
+    if (target===task.dueBy) return reschedule.close();
+    reschedule.inert = true;
+    const ok = await save(tasks=>{
+      const item = tasks.find(t=>t.id===task.id);
+      requireUnchanged(item && !item.done && item.dueBy===task.dueBy && item.repeat===task.repeat);
+      item.dueBy = target;
+      if (item.repeat) item.anchor = Number(target.slice(-2));
+    },null,undefined,{message:"Rescheduled to "+shortDay.format(asDay(target))+"."},scope);
+    reschedule.inert = false;
+    if (ok) reschedule.close();
+    else error.textContent = notice.textContent || "Couldn’t reschedule.";
+  }
+  form.onsubmit = event=>{event.preventDefault(); apply(date.value);};
+  reschedule.showModal();
+}
+
+function labelTaskButton(button,task) {
+  const due = button.querySelector("time")?.textContent;
+  button.setAttribute("aria-label", (task.done ? "Completed. " : "") +
+    "Edit " + task.title + (due ? ", " + due : ""));
 }
 
 const calendar = document.querySelector("#calendar");
@@ -1324,6 +1412,7 @@ const days = document.querySelector("#days");
 let selectedDay = dayKey(new Date());
 
 function showCalendar(open, mode = false) {
+  closeFilters();
   setScheduleMode(open && currentList !== "day" && mode);
   closeOpenRow?.();
   calendar.hidden = !open;
@@ -1388,6 +1477,7 @@ function renderCalendar() {
   document.querySelector("#day-label").textContent = fullDay.format(date);
   document.querySelector("#previous-month").disabled = month === "0001-01";
   document.querySelector("#next-month").disabled = month === "9999-12";
+  const focusedDate = days.contains(document.activeElement) ? document.activeElement.dataset.date : null;
   days.replaceChildren();
   date.setDate(1);
   while (dayKey(date).startsWith(month)) {
@@ -1397,6 +1487,7 @@ function renderCalendar() {
     const external = googleOn(key).length;
     const button = document.createElement("button");
     button.type = "button";
+    button.dataset.date = key;
     button.textContent = date.getDate();
     button.setAttribute("aria-pressed", String(key === selectedDay));
     if (key === today) button.setAttribute("aria-current", "date");
@@ -1430,30 +1521,33 @@ function renderCalendar() {
     date.setDate(date.getDate() + 1);
   }
 
+  if (focusedDate) days.querySelector('[data-date="'+focusedDate+'"]')?.focus({preventScroll:true});
+
   // Divide a consistent height between four, five or six actual weeks.
   days.style.setProperty("--weeks", Math.ceil(((asDay(month + "-01").getDay() + 6) % 7 + days.childElementCount) / 7));
   const items = scheduled.get(selectedDay) || [];
   const byTask = new Map(board.tasks.map(task => [task.id, task]));
   const categories = new Map(board.categories.map(category => [category.id, category.name]));
   agenda.replaceChildren();
-  const blocks = blocksOn(selectedDay);
-  for (const block of blocks) {
+  // Merge both calendars before sorting so earlier events always appear first.
+  const events = [
+    ...blocksOn(selectedDay).map(block=>({item:block,external:false})),
+    ...googleOn(selectedDay).map(event=>({item:event,external:true}))
+  ];
+  events.sort((a,b)=>Number(!!b.item.allDay)-Number(!!a.item.allDay) || a.item.from-b.item.from);
+  for (const {item,external} of events) {
     const row = document.createElement("li");
-    row.append(blockRow(block, false));
-    agenda.append(row);
-  }
-  const external = googleOn(selectedDay);
-  for (const event of external) {
-    const row = document.createElement("li");
-    const button = googleRow(event);
-    button.className = "block-row";
-    const meta = document.createElement("small");
-    meta.textContent = "Google Calendar · " + (event.allDay ? "All day" : event.timeLabel);
-    button.append(meta);
+    const button = external ? googleRow(item) : blockRow(item,false);
+    if (external) {
+      button.className = "block-row";
+      const meta = document.createElement("small");
+      meta.textContent = [item.allDay ? "All day" : item.timeLabel, item.location].filter(Boolean).join(" · ");
+      button.append(meta);
+    }
     row.append(button);
     agenda.append(row);
   }
-  document.querySelector("#day-empty").hidden = items.length + blocks.length + external.length > 0;
+  document.querySelector("#day-empty").hidden = items.length + events.length > 0;
   for (const task of items.sort(displayOrder)) {
     const parents = [];
     let root = task;
@@ -1470,7 +1564,7 @@ function renderCalendar() {
     bindCompletion(check, task, currentList);
     const title = document.createElement("button");
     title.className = "task-title";
-    title.textContent = task.title;
+    fillTaskTitle(title,task);
     const path = document.createElement("small");
     path.textContent = [categories.get(root.categoryId) || "Uncategorized",
       ...parents.map(parent => parent.title)].join(" › ");
@@ -1480,6 +1574,7 @@ function renderCalendar() {
     row.append(check, title);
     appendPriority(row, task);
     appendMember(row, task);
+    if (!task.done) row.append(rescheduleButton(task,currentList));
     agenda.append(row);
   }
 }
@@ -1492,7 +1587,9 @@ function refreshDates() {
   if (currentList === "day" || dueFilter.value) return render();
   const tasks = new Map(board.tasks.map(task => [task.id, task]));
   for (const badge of list.querySelectorAll(".due-label")) {
-    describeDue(badge, tasks.get(Number(badge.closest("li").dataset.id)));
+    const task = tasks.get(Number(badge.closest("li").dataset.id));
+    describeDue(badge, task);
+    labelTaskButton(badge.parentElement,task);
   }
   if (!calendar.hidden) renderCalendar();
 }
@@ -1551,13 +1648,22 @@ function memberName(person) {
   return person.letter + (person.id === userId ? " · You" : person.email ? " · " + person.email : "");
 }
 
+// Pick whichever foreground gives the higher contrast on the actual swatch.
+function initialInk(colour) {
+  const [r,g,b] = colour.slice(1).match(/../g).map(hex=>{
+    const channel = parseInt(hex,16)/255;
+    return channel <= .04045 ? channel/12.92 : ((channel+.055)/1.055)**2.4;
+  });
+  const luminance = .2126*r + .7152*g + .0722*b;
+  return (luminance+.05)/.05 > 1.05/(luminance+.05) ? "black" : "white";
+}
+
 function memberIcon(person) {
   const icon = document.createElement("span");
   icon.className = "member-icon";
   icon.textContent = person.letter;
   icon.style.backgroundColor = person.colour;
-  const [r, g, b] = person.colour.slice(1).match(/../g).map(hex => parseInt(hex, 16));
-  icon.style.color = r * .299 + g * .587 + b * .114 > 145 ? "#102018" : "white";
+  icon.style.color = initialInk(person.colour);
   return icon;
 }
 
@@ -1619,12 +1725,19 @@ function matchesFilters(task, scope = currentList) {
 
 function configureFilters() {
   const day = currentList === "day";
+  const timed = scheduleVisible();
+  sortOrder.closest("label").hidden = timed;
+  const filterLabel = timed ? "Task filters" : "Sort & filter";
+  filters.querySelector("strong").textContent = filterLabel;
+  filters.setAttribute("aria-label",filterLabel);
+  filterToggle.title = filterLabel;
+  filterToggle.setAttribute("aria-label",filterLabel);
   document.querySelector("#mine-row").hidden = currentList !== "family";
   document.querySelector("#source-row").hidden = !day || Boolean(dayPerson);
   sortOrder.options[0].textContent = day ? "Due date" : "Manual order";
   sortOrder.querySelector('[value="due"]').hidden = day;
   completedToggle.disabled = !calendar.hidden;
-  filterToggle.classList.toggle("active", filtering() || Boolean(sortOrder.value) || (showCompleted && calendar.hidden));
+  filterToggle.classList.toggle("active", filtering() || (!timed && Boolean(sortOrder.value)) || (showCompleted && calendar.hidden));
 }
 
 function closeFilters() {
@@ -1648,6 +1761,7 @@ filterToggle.onclick = () => {
   closeOpenRow?.();
   filters.hidden = false;
   filterToggle.setAttribute("aria-expanded", "true");
+  filters.scrollTop = 0;
 };
 filters.onchange = applyFilters;
 filters.onsubmit = event => {
@@ -1660,9 +1774,11 @@ document.querySelector("#filter-reset").onclick = () => {
   filters.reset();
   applyFilters();
 };
-document.addEventListener("pointerdown", event => {
-  if (!filters.contains(event.target) && !filterToggle.contains(event.target)) closeFilters();
-});
+function dismissOutsideFilters(event) {
+  if (!filters.hidden && !filters.contains(event.target) && !filterToggle.contains(event.target)) closeFilters();
+}
+document.addEventListener("pointerdown", dismissOutsideFilters);
+document.addEventListener("focusin", dismissOutsideFilters);
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !filters.hidden) {
     closeFilters();
@@ -1804,22 +1920,25 @@ function forMeTask(entry) {
 
   const title = document.createElement("button");
   title.className = "task-title";
-  title.textContent = task.title;
+  fillTaskTitle(title,task);
   title.setAttribute("aria-haspopup", "dialog");
   title.onclick = () => openTaskDialog({ task, scope });
+  const meta = document.createElement("span");
+  meta.className = "day-task-details";
   if (!task.parentId) {
     const origin = document.createElement("small");
     origin.textContent = sourceLabel;
-    title.append(origin);
+    meta.append(origin);
   }
   if (task.dueBy) {
     const badge = document.createElement("time");
     badge.className = "due-label";
     badge.dateTime = task.dueBy;
-    title.append(badge);
-    describeDue(badge, task);
-    title.removeAttribute("aria-label");
+    meta.append(badge);
+    describeDue(badge, task, entry.dateInHeading);
+    if (!badge.textContent) badge.remove();
   }
+  if (meta.childElementCount) title.append(meta);
   const action = document.createElement("button");
   if (planning) {
     action.className = "day-pick quiet-button";
@@ -1836,6 +1955,7 @@ function forMeTask(entry) {
   row.append(action, title);
   appendPriority(row, task);
   if (scope === "family") appendMember(row, task);
+  if (!planning) row.append(rescheduleButton(task,scope));
   return row;
 }
 
@@ -1916,6 +2036,9 @@ function forMeSection(period,entries,query) {
   const rows = panel.querySelector("ul");
   const note = panel.querySelector(".for-note");
   const states = new Map();
+  // Local occurrences stay fixed for this render. Google segments are replaced on refresh.
+  const localDays = new Map();
+  const eventRows = new WeakMap();
   function paint() {
     const items = [...entries];
     let pending = false, failed = false;
@@ -1929,16 +2052,20 @@ function forMeSection(period,entries,query) {
           const title = external ? event.title : blockName(event,sourceBoard(scope));
           const text = normalize([title,event.location,scope].join(" "));
           if (!query.split(/\s+/).every(word=>text.includes(word))) return;
-          const row = forMeEvent(scope,date,event,external,id==="week" || id==="next");
+          if (!eventRows.has(event)) eventRows.set(event,forMeEvent(scope,date,event,external,id==="week" || id==="next"));
+          const row = eventRows.get(event);
           items.push({date,minute:event.allDay ? -1 : event.from,row});
         };
-        for (const block of blocksOn(date,sourceBoard(scope))) append(block,false);
+        const key = scope+"/"+date;
+        if (!localDays.has(key)) localDays.set(key,blocksOn(date,sourceBoard(scope)));
+        for (const block of localDays.get(key)) append(block,false);
         for (const event of state.days?.get(date) || []) append(event,true);
       }
     }
     items.sort((a,b)=>a.date.localeCompare(b.date) || a.minute-b.minute);
-    // Keep existing task buttons connected when either calendar responds.
-    for (const old of rows.querySelectorAll(".for-event")) old.remove();
+    // Keep focused buttons connected while the other calendar is loading.
+    const visible = new Set(items.map(item=>item.row));
+    for (const old of rows.querySelectorAll(".for-event")) if (!visible.has(old)) old.remove();
     let cursor = rows.firstChild;
     for (const {row} of items) {
       if (row===cursor) cursor = cursor.nextSibling;
@@ -2009,10 +2136,11 @@ function renderDay() {
       }
       const sourceLabel = [scope==="family" ? "Family" : "Personal",categories.get(root.categoryId)]
         .filter(Boolean).join(" › ");
-      const haystack = normalize([task.title,sourceLabel,...parents.map(parent=>parent.title)].join(" "));
+      const haystack = normalize([task.title,task.notes,sourceLabel,...parents.map(parent=>parent.title)].join(" "));
       if (!query.split(/\s+/).every(word => haystack.includes(word))) continue;
       const date = planning || automatic || picked ? today : task.dueBy;
-      entries.push({scope,task,parents,sourceLabel,key,picked,automatic,date});
+      const dateInHeading = !planning && date===task.dueBy && date<periods[1].until;
+      entries.push({scope,task,parents,sourceLabel,key,picked,automatic,date,dateInHeading});
     }
   }
   entries.sort((a, b) => displayOrder(a.task, b.task));

@@ -159,7 +159,7 @@ function colourPicker(id) {
         button.textContent = person ? person.letter : "";
         button.title = (person ? memberName(person)+" · " : "")+eventColours.get(button.value)[0];
         button.setAttribute("aria-label",button.title);
-        button.style.color = person ? memberIcon(person).style.color : "";
+        button.style.color = person ? initialInk(person.colour) : "";
       }
       select(item?.colorId);
       this.setDefault(item?.colour);
@@ -461,13 +461,15 @@ function alertEditor(host) {
 const blockAlerts = alertEditor(document.getElementById("block-alerts"));
 
 // Browser focus scrolling can leave controls underneath the sticky action bar.
-for (const dialog of [blockDialog,document.getElementById("google-detail")]) {
+for (const dialog of [taskDialog,blockDialog,document.getElementById("google-detail")]) {
   dialog.addEventListener("focusin",event=>{
     const input=event.target;
-    if (!input.matches("select,input")) return;
+    if (!input.matches("select,input,button") || input.closest("footer,header")) return;
     requestAnimationFrame(()=>{
       if (!dialog.open || document.activeElement!==input) return;
-      const bottom=dialog.querySelector("footer").getBoundingClientRect().top;
+      const footer = dialog.querySelector("footer");
+      if (!footer) return;
+      const bottom=footer.getBoundingClientRect().top;
       const overlap=input.getBoundingClientRect().bottom+8-bottom;
       if (overlap>0) dialog.scrollTop+=overlap;
     });
@@ -725,6 +727,7 @@ function resetSchedule() {
 }
 
 function setScheduleMode(mode) {
+  cancelCalendarHold();
   const wasOpen = scheduleVisible();
   const active = Boolean(mode);
   colourView = mode==="colours" && !colourMode.hidden;
@@ -851,7 +854,9 @@ for (const [source,target] of [[scheduleScroll,scheduleHead],[scheduleHead,sched
   });
 }
 
+const compactDate = new Intl.DateTimeFormat("en-GB",{ weekday:"short",day:"numeric",month:"short",year:"numeric" });
 function renderSchedule() {
+  cancelCalendarHold();
   const head = document.querySelector("#schedule-head");
   const body = document.querySelector("#schedule-body");
   const count = colourView || dayLayout.matches ? 1 : 7;
@@ -859,7 +864,7 @@ function renderSchedule() {
   const last = shiftDate(first, count - 1);
   googleRange(first,shiftDate(first,count));
   document.querySelector("#schedule-label").textContent = count === 1 ?
-    fullDay.format(asDay(first)) : shortDay.format(asDay(first)) + " – " + shortDay.format(asDay(last)) + " " + last.slice(0,4);
+    (dayLayout.matches ? compactDate : fullDay).format(asDay(first)) : shortDay.format(asDay(first)) + " – " + shortDay.format(asDay(last)) + " " + last.slice(0,4);
   const columns = colourView ? colourColumns(first) :
     Array.from({length:count},(_,i)=>scheduleItems(shiftDate(first,i)));
   const oldScroll = scheduleScroll.scrollTop;
@@ -933,10 +938,15 @@ function renderSchedule() {
       line.textContent = line.title = blockName(block);
       line.style.borderColor = eventColour(block);
       line.onclick = () => openBlock(block.original,block.occurrence);
+      enableCalendarDrag(line,{block},key,column);
       heading.append(line);
     }
     for (const event of events) {
-      if (event.allDay) heading.append(googleRow(event));
+      if (event.allDay) {
+        const line = googleRow(event);
+        enableCalendarDrag(line,{external:event},key,column);
+        heading.append(line);
+      }
       else entries.push({from:event.from,to:event.to,external:event});
     }
     for (const task of tasks) {
@@ -981,6 +991,7 @@ function renderSchedule() {
         if (lanes > 1 && button.offsetWidth && button.offsetWidth < 68) chooseEntry(entry.group, key);
         else openEntry(entry, key);
       };
+      if (!task) enableCalendarDrag(button,entry,key,column);
       column.append(button);
     }
     body.append(column);
@@ -1002,17 +1013,41 @@ const blockRepeat = blockField("repeat");
 const blockEvery = blockField("every");
 const blockDays = blockField("days");
 const blockError = blockField("error");
-let editingBlock, occurrenceDate, blockListScope;
+let editingBlock, occurrenceDate, blockListScope, blockDrop;
+
+function commitCalendarDrop({block,external},range) {
+  if (external) return dropGoogleEvent(external,range);
+  const original = block.original;
+  if (original.repeat) {
+    openBlock(original,block.occurrence,540,"",currentList,range);
+    return;
+  }
+  return save((tasks,categories,changed,next)=>{
+    const item = next.blocks?.find(b=>b.id===original.id);
+    requireUnchanged(item && JSON.stringify(item)===JSON.stringify(original));
+    item.start = item.end = range.start;
+    item.spanDays = daysBetween(range.start,range.finish);
+    item.from = range.from;
+    item.to = range.to;
+  });
+}
 const blockScope = blockField("scope");
 blockScope.onchange = () => {
   const one = blockScope.value==="one";
   blockStart.value = blockScope.value==="all" ? editingBlock.start : occurrenceDate;
-  blockFinish.value = shiftDate(blockStart.value,editingBlock.spanDays || 0);
+  if (blockDrop) {
+    blockStart.value = shiftDate(blockStart.value,daysBetween(occurrenceDate,blockDrop.start));
+    startClock.value = blockDrop.from;
+    endClock.value = blockDrop.to;
+  }
+  const span = blockDrop ? daysBetween(blockDrop.start,blockDrop.finish) : editingBlock.spanDays || 0;
+  blockFinish.value = shiftDate(blockStart.value,span);
   blockRange.sync();
   blockRepeat.value = one ? "" : editingBlock.repeat;
   blockEnd.value = editingBlock.end;
   blockEvery.value = editingBlock.every;
-  selectWeekdays(editingBlock.weekdays);
+  const offset = blockDrop ? daysBetween(occurrenceDate,blockDrop.start) : 0;
+  selectWeekdays(editingBlock.weekdays.map(day=>((day+offset)%7+7)%7));
   blockRepeat.closest("label").hidden = one;
   updateBlockFields();
 };
@@ -1123,11 +1158,12 @@ blockStart.onchange = () => {
   updateBlockFields();
 };
 
-function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : selectedDay, minute = 540, colorId = "", scope = currentList) {
+function openBlock(block = null, date = calendar.hidden ? dayKey(new Date()) : selectedDay, minute = 540, colorId = "", scope = currentList, drop = null) {
   if (saving || loading || scope==="day" || !board) return;
   blockListScope = scope;
   const source = sourceBoard(scope);
   editingBlock = block;
+  blockDrop = drop;
   occurrenceDate = date;
   blockScope.closest("label").hidden = !block?.repeat;
   // The Calendar category lists series. Dated views open the tapped occurrence.

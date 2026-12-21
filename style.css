@@ -10,6 +10,8 @@
   --wash: color-mix(in srgb, var(--accent) 12%, var(--page));
   --on-accent: white;
   --focus: #3475ba;
+  --field-height: 2.5rem;
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%2359646d' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
   --error: #a33222;
   --error-bg: #ffe3db;
   color-scheme: light;
@@ -19,6 +21,7 @@
   --text: color-mix(in srgb, var(--accent) 17%, white);
   --on-accent: var(--page);
   --focus: #9dcaff;
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23c3ccd5' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
   --error: #ffaba2;
   --error-bg: #512324;
   color-scheme: dark;
@@ -151,6 +154,12 @@ li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
   font-size: .85rem;
 }
 .task-surface:has(.toggle-armed)::before { background: var(--accent); font-weight: 700; }
+/* Hidden swipe layers otherwise bleed through the rounded corners in WebKit. */
+li:not(.actions-open) > .task-surface:not(:has(.dragging))::before,
+li:not(.actions-open) > .task-surface:not(:has(.dragging)) .task-actions {
+  visibility: hidden;
+  transition: visibility 0s 160ms;
+}
 .swiping-right ~ .task-actions { visibility: hidden; }
 .task-fold.empty::before { content: "+"; border: 0; width: auto; height: auto; transform: none; font-size: 1.2rem; }
 .task-check { flex: 0 0 40px; padding: 0; background: transparent; display: grid; place-items: center; }
@@ -163,9 +172,9 @@ li[data-done="1"] > .task-surface .task-title { text-decoration: line-through; }
   line-height: 16px;
 }
 li[data-done="1"] > .task-surface .task-check::before { content: "✓"; background: var(--accent); border-color: var(--accent); }
-.task-progress { flex: 0 0 auto; color: var(--secondary); font-size: .75rem; }
+.task-progress { white-space: nowrap; flex: 0 0 auto; color: var(--secondary); font-size: .75rem; }
 body:has(dialog[open]) { overflow: hidden; }
-:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog) {
+:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog, #reschedule) {
   width: min(100% - 1.5rem, 26rem);
   max-width: none;
   max-height: 90vh;
@@ -178,10 +187,10 @@ body:has(dialog[open]) { overflow: hidden; }
   background: var(--surface);
   box-shadow: 0 1rem 3rem #0003;
 }
-:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog)::backdrop { background: #0006; }
-:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog) header { justify-content: space-between; }
-:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog) h2 { font-size: 1.15rem; margin: 0; }
-#task-dialog-title:focus, #overlap-heading:focus { outline: none; }
+:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog, #reschedule)::backdrop { background: #0006; }
+:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog, #reschedule) header { justify-content: space-between; }
+:is(#task-dialog, #block-dialog, #google-detail, #overlap-dialog, #reschedule) h2 { font-size: 1.15rem; margin: 0; }
+#task-dialog-title:focus, #reschedule-heading:focus, #overlap-heading:focus { outline: none; }
 #overlap-dialog { padding-bottom: .75rem; }
 #overlap-dialog header button { font-size: 1.4rem; width: 44px; }
 /* Keep the typing line stationary as parsed details appear below it. */
@@ -256,20 +265,21 @@ main:has(#workspace:not([hidden]) #list-view:not([hidden])) {
 .category-icon { width: 44px; flex: 0 0 44px; padding: 0; color: var(--accent); background: transparent; font-size: 1.2rem; }
 .category-form { margin: .25rem 0 .5rem; }
 .category-tasks { margin: 0; }
-.task-order { display: flex; flex: 0 0 auto; }
+.task-order { display: flex; flex: 0 0 100%; justify-content: flex-end; }
 .task-order .category-icon { width: 36px; flex-basis: 36px; }
 
 .category-edit { flex-basis: auto; width: auto; min-width: 44px; font-size: .85rem; font-weight: 600; }
 .task-content:has(.task-order) { flex-wrap: wrap; }
-.task-order { flex-basis: 100%; justify-content: flex-end; }
 @media (max-width: 440px) {
   .task-content { padding-inline: .125rem; gap: .1rem; flex-wrap: wrap; }
   .task-progress { font-size: .7rem; }
+  .task-fold:not(.empty) { flex-basis: 30px; }
   .task-order { order: 2; }
   .task-branch { margin-left: .4rem; padding-left: .3rem; }
 }
 
 @media (pointer: coarse) {
+  :root { --field-height: 2.75rem; }
   input, button { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -422,7 +432,7 @@ main { position: relative; }
   inset: calc(100% + .25rem) 0 auto auto;
   z-index: 5;
   width: min(100%, 19rem);
-  max-height: 75dvh;
+  max-height: min(75dvh, 100dvh - 7.5rem);
   overflow: auto;
   margin: 0;
   display: grid;
@@ -442,10 +452,12 @@ main { position: relative; }
   font-size: 1rem;
   padding: .25rem;
   width: 65%;
-  min-height: 38px;
+  min-width: 0;
+  height: var(--field-height);
   border-radius: .5rem;
   border: 1px solid var(--border);
 }
+#mine-row { min-height: var(--field-height); cursor: pointer; }
 #mine { width: 1.2rem; height: 1.2rem; min-height: 0; accent-color: var(--accent); }
 #day-tools { color: var(--secondary); font-size: .85rem; padding-left: .35rem; }
 #plan-day { font-weight: 600; }
@@ -475,7 +487,8 @@ main { position: relative; }
 .for-me .category-fold small { font-weight: 400; }
 .for-note { display: block; padding: .4rem .5rem .7rem 1.5rem; color: var(--secondary); }
 #tasks > ul .task-content, .for-me .task-content { border-radius: .5rem; padding: .3rem .4rem .3rem 0; }
-#tasks > ul .task-title small, .for-me .task-title small { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: .76rem; color: var(--secondary); margin-top: .12rem; }
+.day-task-details { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .65rem; margin-top: .12rem; }
+.day-task-details small { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-size: .75rem; color: var(--secondary); }
 .day-pick { flex: 0 0 42px; font-size: 1.25rem; }
 .priority {
   min-width: 1.35rem;
@@ -492,6 +505,10 @@ main { position: relative; }
 .priority[data-level=Medium] { color: #675111; background: #fff1ae; }
 .priority[data-level=High] { color: #903e00; background: #ffdebe; }
 .priority[data-level=Urgent] { color: #fff; background: #b62d3e; }
+:root[data-mode=dark] .priority[data-level=Low] { color: #b5d4ff; background: #243f66; }
+:root[data-mode=dark] .priority[data-level=Medium] { color: #ffe989; background: #534514; }
+:root[data-mode=dark] .priority[data-level=High] { color: #ffc18f; background: #603014; }
+:root[data-mode=dark] .priority[data-level=Urgent] { color: #ffd5db; background: #852037; }
 @media (prefers-reduced-motion: no-preference) {
   #filters:not([hidden]) { animation: filters-in .13s ease-out; }
   @keyframes filters-in { from { opacity: 0; transform: translateY(-4px); } }
@@ -503,7 +520,6 @@ main { position: relative; }
 }
 .due-panel, .task-category {
   font-size: .85rem;
-  --field-height: 2.375rem;
 }
 /* Share the widest label, then split the remaining space 10% gap / 90% control. */
 .due-panel, .schedule-fields, .clearable, .due-panel label, .assignment-row, .task-category {
@@ -530,7 +546,7 @@ main { position: relative; }
   padding: .25rem .4rem;
   font: 1rem system-ui, sans-serif;
   color: inherit;
-  background: var(--surface);
+  background-color: var(--surface);
   border: 1px solid var(--border);
   border-radius: .45rem;
 }
@@ -574,7 +590,7 @@ main { position: relative; }
 #days { margin-bottom: .6rem; height: max(17.5rem, 270px); grid-template-rows: repeat(var(--weeks, 5), minmax(0, 1fr)); }
 #days button {
   position: relative; display: flex; flex-direction: column; align-items: center;
-  min-height: 0; padding: .12rem 0; gap: 0; font-size: .86rem; background: var(--surface); color: var(--text);
+  min-height: 0; padding: .15rem 0; gap: .08rem; font-size: .86rem; background: var(--surface); color: var(--text);
 }
 #days button[aria-current] { box-shadow: inset 0 0 0 2px var(--accent); font-weight: 700; }
 #days button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
@@ -720,7 +736,6 @@ main { position: relative; }
   max-height: min(96dvh, 100dvh - 1rem);
 }
 .chore-editor { --field-height: 2.75rem; }
-.chore-editor .due-panel, .chore-editor .task-category { --field-height: 2.75rem; }
 .chore-editor #task { min-height: 46px; }
 .chore-editor .assignment-row { order: -1; margin-block: .15rem; }
 .chore-editor .assignment-modes {
@@ -734,6 +749,9 @@ main { position: relative; }
   background: var(--surface); color: var(--accent); font-weight: 650;
 }
 .chore-editor .rotate-choice[aria-pressed=true]::before { content: none; }
+:is(.chore-editor .assignment-modes, #calendar-modes, #day-people) button[aria-pressed=true] {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
 .chore-editor .member-choices { grid-area: 2 / 1 / auto / -1; gap: .4rem; padding: .15rem 0; }
 .chore-editor .member-choices button {
   display: flex; flex: 0 1 auto; gap: .4rem; max-width: 100%; padding: .35rem .65rem .35rem .35rem;
@@ -846,7 +864,7 @@ main { position: relative; }
 }
 #calendar-modes button[aria-pressed=true] { background: var(--surface); color: var(--accent); font-weight: 600; }
 #block-days button[aria-pressed=true], #google-event-days button[aria-pressed=true], #schedule-head button[aria-current] { background: var(--accent); color: var(--on-accent); }
-#schedule-label { flex: 1; text-align: center; }
+#schedule-label { flex: 1; min-width: 0; text-align: center; text-wrap: balance; }
 #schedule { --half-hour: 60px; --event-min: 19px; }
 #schedule.compact { --half-hour: 18px; --event-min: var(--half-hour); }
 #schedule-grid {
@@ -856,7 +874,7 @@ main { position: relative; }
 #schedule-scroll, #schedule-head { overflow-y: auto; scrollbar-gutter: stable; }
 #schedule-scroll { min-height: 0; }
 #schedule-scroll:focus-visible { outline: none; }
-#schedule-grid:has(#schedule-scroll:focus-visible) #schedule-head { background: var(--wash); }
+#schedule-grid:has(#schedule-scroll:focus-visible) .hour-scale { background: var(--wash); }
 #schedule-head, #schedule-body { display: grid; grid-template-columns: 2.8rem repeat(var(--columns), minmax(0,1fr)); }
 #schedule-head { flex: none; border-bottom: 1px solid var(--rule); max-height: 20dvh; }
 main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden])) {
@@ -887,6 +905,7 @@ main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden]
   border-radius: 0; border-top: 1px solid var(--accent); background: var(--surface);
   min-height: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+@media (min-height: 481px) { #schedule-head .all-day { min-height: 26px; } }
 .hour-scale span {
   display: block; height: calc(2 * var(--half-hour)); color: var(--secondary); text-align: center;
   font-size: .7rem; font-variant-numeric: tabular-nums;
@@ -921,15 +940,12 @@ main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden]
 .compact .schedule-column .title-only small { visibility: hidden; position: absolute; }
 #series-note { font-size: .8rem; color: var(--secondary); }
 :is(#block-heading, #google-event-name):focus { outline: none; }
-:is(#block-form, #google-editor) { display: grid; grid-template-columns: minmax(0,1fr); gap: .55rem; padding-bottom: .8rem; }
+:is(#block-form, #google-editor) { display: grid; grid-template-columns: minmax(0,1fr); gap: .55rem; }
 :is(#block-form, #google-editor) label, .clock-row { display: grid; grid-template-columns: 5.4rem minmax(0,1fr); align-items: center; font-size: .88rem; }
 :is(#block-form, #google-editor) :is(input, select, .event-date) {
-  height: 2.5rem; min-height: 0;
-  min-width: 0; width: 100%; border: 1px solid var(--rule); padding: .4rem;
+  height: var(--field-height); min-height: 0;
+  min-width: 0; width: 100%; border: 1px solid var(--border); padding: .4rem;
   font: inherit; font-size: 1rem; border-radius: .5rem;
-}
-@media (pointer: coarse) {
-  :is(#block-form, #google-editor) :is(input, select, .event-date) { height: 2.75rem; }
 }
 /* Native mobile date pickers can impose their own minimum size. Keep the
    frame in the same grid track as the selects, independent of the picker. */
@@ -943,11 +959,14 @@ main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden]
   border: 0; background: transparent; color: var(--text); text-align: left;
 }
 .event-date input::-webkit-date-and-time-value { text-align: left; margin: 0; }
-.due-panel select, .task-category select, :is(#block-form, #google-editor) select {
+/* Keep native pickers, with the same visible frame in every form. */
+select {
   -webkit-appearance: none;
   appearance: none;
+  background: var(--surface) var(--select-arrow) right .4rem center / 1rem no-repeat;
+}
+:is(.due-panel, .task-category, #block-form, #google-editor, #filters) select {
   padding-right: 1.8rem;
-  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 6l4 4 4-4' fill='none' stroke='%23768189' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") right .4rem center / 1rem no-repeat;
 }
 .clock-row div { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .4rem; }
 :is(#block-form, #google-editor) :is(#block-every, #google-event-every) { width: 5rem; }
@@ -955,9 +974,9 @@ main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden]
 :is(#block-error, #google-event-error):empty { display: none; }
 :is(#block-form, #google-editor) footer {
   display: flex; justify-content: flex-end; gap: .4rem; position: sticky; bottom: 0;
-  background: var(--surface); padding-block: .4rem; z-index: 1;
+  background: var(--surface); padding-block: .55rem .8rem; z-index: 2;
 }
-:is(#block-dialog, #google-detail) { scroll-padding-bottom: 4rem; }
+:is(#task-dialog, #block-dialog, #google-detail) { scroll-padding-bottom: 4.75rem; }
 :is(#block-delete, #google-event-delete) { margin-right: auto; }
 @media (hover: hover) {
   .block-row:hover, #schedule-head button:hover, .schedule-column button:hover { filter: brightness(.92); }
@@ -971,7 +990,7 @@ main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden]
 #google-actions { padding-bottom: .85rem; }
 #google-actions label { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,2fr); gap: .45rem; align-items: center; margin-bottom: .65rem; }
 #google-actions label span { border-left: .23rem solid; padding-left: .5rem; overflow-wrap: anywhere; }
-#google-actions select { width: 100%; min-width: 0; border: 1px solid var(--rule); border-radius: .45rem; padding: .35rem; min-height: 40px; font: inherit; }
+#google-actions select { width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: .45rem; padding: .35rem 1.8rem .35rem .35rem; height: var(--field-height); font: 1rem system-ui, sans-serif; }
 #google-message:not(:empty) { margin: .45rem 0; overflow-wrap: anywhere; }
 #google-message, #google-detail p { color: var(--secondary); font-size: .85rem; }
 #google-detail { overflow-wrap: anywhere; }
@@ -1008,7 +1027,7 @@ main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden]
   border-left-color: var(--event-colour);
   background: color-mix(in srgb, var(--event-colour) 20%, var(--surface));
 }
-.month-colours { position: absolute; inset: auto 15% .08rem; display: flex; justify-content: center; gap: 2px; }
+.month-colours { position: absolute; inset: auto 15% .25rem; display: flex; justify-content: center; gap: 2px; }
 .month-colours i { flex: 1; max-width: .8rem; height: 3px; border-radius: 2px; box-shadow: 0 0 0 .5px var(--surface); }
 
 .calendar-alerts, #google-event-pattern { display: grid; gap: .45rem; min-width: 0; }
@@ -1048,3 +1067,33 @@ main:has(#workspace:not([hidden]) #calendar:not([hidden]) #schedule:not([hidden]
   #calendar:has(#schedule:not([hidden])):has(#google-message:empty) #calendar-modes:has(#colour-mode:not([hidden])) { width: 13rem; }
   #google-message:empty ~ #calendar-modes:has(#colour-mode:not([hidden])) + #schedule .month-nav { margin-left: 13.5rem; }
 }
+
+#task-notes {
+  grid-column: 1 / -1; width: 100%; min-width: 0; resize: vertical; font: inherit; font-size: 1rem;
+  color: var(--text); background: var(--surface); padding: .5rem; border: 1px solid var(--border); border-radius: .5rem;
+}
+.note-preview { display: block; font-size: .76rem; color: var(--secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reschedule-task { display: grid; place-items: center; padding: 0; flex: 0 0 36px; color: var(--secondary); }
+.task-surface:has(.reschedule-task) { --action-width: min(13rem,100%); }
+.task-surface:has(.reschedule-task):has(.task-actions .empty) { --action-width: min(15.75rem,100%); }
+.task-actions .reschedule-task { flex: 0 0 44px; color: var(--accent); background: var(--page); }
+#reschedule { width: min(100% - 1.5rem, 21rem); padding-bottom: 1rem; }
+#reschedule header button { font-size: 1.5rem; width: 44px; }
+#reschedule-name { color: var(--secondary); font-size: .875rem; overflow-wrap: anywhere; }
+#reschedule form { display: grid; gap: .75rem; margin-top: .75rem; }
+#date-presets { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .3rem; }
+#date-presets button { padding: .55rem .1rem; background: var(--wash); color: var(--accent); font-size: .85rem; }
+#date-presets small { display: block; margin-top: .25rem; }
+#reschedule label { display: flex; align-items: center; justify-content: space-between; font-size: .9rem; }
+#reschedule input {
+  height: var(--field-height); width: 60%; min-width: 0; padding: .4rem; border-radius: .5rem;
+  border: 1px solid var(--border); font-size: 1rem; appearance: none;
+}
+#reschedule [role=alert]:empty { display: none; }
+#reschedule [role=alert] { color: var(--error); }
+
+.draggable-event { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.lifted-event { opacity: .38; }
+.event-preview, .drag-time { position: fixed; z-index: 20; pointer-events: none; border-radius: .4rem; }
+.event-preview { border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.drag-time { padding: .35rem .55rem; background: var(--accent); color: var(--on-accent); font-size: .8rem; font-variant-numeric: tabular-nums; }

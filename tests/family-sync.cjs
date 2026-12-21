@@ -1493,3 +1493,157 @@ test("For Me nests visible parents and groups siblings under one context label o
   a("#for-today .task-title").click();
   assert.equal(a("#task").value,"Pack boots");
 });
+
+test("month agenda combines calendars in time order and keeps the selected day focused",async t=>{
+  const server=shared(), day="2028-02-29";
+  server.data.board.blocks=[{id:1,title:"Lunch",start:day,end:day,repeat:"",every:1,weekdays:[],from:720,to:750}];
+  server.google=()=>({events:[
+    {title:"Dinner",start:day+"T18:00:00",end:day+"T19:00:00"},
+    {title:"School",location:"Hall",start:day+"T08:00:00",end:day+"T09:00:00"},
+    {title:"Birthday",start:day,end:"2028-03-01"}
+  ]});
+  const a=await client(t,"a",server);
+  const doc=a("#calendar").ownerDocument;
+  a("#view-toggle").click();
+  doc.defaultView.selectDay(day);
+  a('#days [aria-pressed=true]').focus();
+  await until(()=>a("#agenda").textContent.includes("Dinner"));
+  assert.match(a("#agenda").textContent,/Birthday.*School.*Hall.*Lunch.*Dinner/);
+  assert.equal(doc.activeElement.dataset.date,day);
+  a("#schedule-mode").click();
+  assert.ok(a("#sort-order").closest("label").hidden);
+  a("#month-mode").click();
+  assert.equal(a("#sort-order").closest("label").hidden,false);
+  a("#filter-toggle").click();
+  a("#sort-order").focus();
+  assert.equal(a("#filters").hidden,false);
+  a("#new-task").focus();
+  assert.ok(a("#filters").hidden);
+});
+
+test("For Me keeps local event focus as calendars load and only omits redundant due dates",async t=>{
+  const server=shared();
+  const a=await client(t,"a",server);
+  const doc=a("#calendar").ownerDocument, win=doc.defaultView;
+  const today=win.dayKey(new Date());
+  server.private.a.board.tasks=[
+    {id:1,title:"Errand",dueBy:today,remind:"12:30",done:false},
+    {id:2,title:"Forgotten",dueBy:win.shiftDate(today,-1),done:false},
+    {id:3,title:"Milk",dueBy:win.shiftDate(today,1),done:false}
+  ];
+  server.data.board.blocks=[{id:1,title:"Lunch",start:today,end:today,repeat:"",every:1,weekdays:[],from:720,to:750}];
+  let resolve;
+  const pending=new Promise(done=>{resolve=done;});
+  server.google=args=>args.family ? pending : {events:[]};
+  await myDay(a);
+  await until(()=>a("#for-today .block-row"));
+  const button=a("#for-today .block-row");
+  button.focus();
+  resolve({events:[{title:"Early",start:today+"T08:00:00",end:today+"T09:00:00"}]});
+  await until(()=>a("#for-today ul").textContent.includes("Early"));
+  assert.equal(doc.activeElement,button);
+  assert.match(a("#for-today ul").textContent,/Overdue/);
+  assert.match(a("#for-today ul").textContent,/12:30/);
+  assert.doesNotMatch(a("#for-today ul").textContent,/Due today/);
+  a("#for-tomorrow button").click();
+  assert.equal(a("#for-tomorrow .due-label"),null);
+  assert.match(a("#for-tomorrow ul").textContent,/Milk/);
+});
+
+test("profile initials use contrasting ink on light and dark calendar swatches",async t=>{
+  const a=await client(t,"a",shared());
+  const win=a("#calendar").ownerDocument.defaultView;
+  assert.equal(win.initialInk("#7986cb"),"black");
+  assert.equal(win.initialInk("#3f51b5"),"white");
+});
+
+test("notes survive sync and search, and can be removed without reverting a family edit",async t=>{
+  const server=shared(), a=await client(t,"a",server);
+  a("#new-task").click();
+  assert.ok(a("#task-notes").closest(".entry-fields").hidden);
+  a("#task-expand").click();
+  a("#task-notes").value="  Crème fraîche\n<em>Two tubs</em>  ";
+  add(a,"Groceries");
+  await until(()=>a(".note-preview"));
+  assert.equal(a(".note-preview").textContent,"Crème fraîche\n<em>Two tubs</em>");
+  assert.equal(a(".note-preview em"),null);
+  const b=await client(t,"b",server);
+  b("#search").value="creme";
+  b("#search").oninput();
+  assert.equal(b("li[data-id]").hidden,false);
+  b(".task-title").click();
+  assert.equal(b("#task-notes").value,server.data.board.tasks[0].notes);
+  a(".task-title").click();
+  add(a,"Shopping");
+  await until(()=>server.data.board.tasks[0].title==="Shopping");
+  b("#task-notes").value="";
+  b(".title-editor").requestSubmit();
+  await until(()=>!b(".title-editor"));
+  assert.equal(server.data.board.tasks[0].title,"Shopping");
+  assert.equal(server.data.board.tasks[0].notes,undefined);
+});
+
+test("reschedule preserves reminders and recurrence, supports undo and custom dates",async t=>{
+  const server=shared();
+  const task={id:1,title:"Pay",done:false,repeat:"month",every:1,anchor:1,dueBy:"2027-01-01",remind:"10:30",notes:"Online"};
+  server.data.board.tasks=[task];
+  const a=await client(t,"a",server);
+  const win=a("#calendar").ownerDocument.defaultView;
+  const tomorrow=win.shiftDate(win.dayKey(new Date()),1);
+  a(".task-options").click();
+  a(".reschedule-task").click();
+  a("#date-presets button").click();
+  await until(()=>!a("#reschedule").open);
+  assert.deepEqual(server.data.board.tasks[0],{...task,dueBy:tomorrow,anchor:Number(tomorrow.slice(-2))});
+  a("#undo").click();
+  await until(()=>server.data.board.tasks[0].dueBy===task.dueBy);
+  a(".reschedule-task").click();
+  a("#reschedule input").value="2028-02-29";
+  a("#reschedule form").requestSubmit();
+  await until(()=>server.data.board.tasks[0].anchor===29);
+  assert.equal(server.data.board.tasks[0].dueBy,"2028-02-29");
+});
+
+test("calendar drop moves a complete overnight block and stages a recurring resize",async t=>{
+  const server=shared(),day="2028-02-29";
+  server.data.board.blocks=[
+    {id:1,title:"Trip",start:day,end:day,spanDays:1,from:1380,to:60,repeat:"",every:1,weekdays:[]},
+    {id:2,title:"Gym",start:day,end:"2028-03-15",from:540,to:600,repeat:"day",every:1,weekdays:[]}
+  ];
+  const a=await client(t,"a",server),win=a("#calendar").ownerDocument.defaultView;
+  a("#open-schedule").click();
+  win.selectDay("2028-03-01");
+  const [trip,gym]=win.blocksOn("2028-03-01");
+  const bounds=win.eventBounds({block:trip},"2028-03-01");
+  assert.equal(bounds.start,-60);
+  const range=win.eventRangeAt("2028-03-02",bounds.start+30,bounds.end+30);
+  await win.commitCalendarDrop({block:trip},range);
+  const moved=server.data.board.blocks[0];
+  assert.equal(moved.start,"2028-03-01");
+  assert.equal(moved.spanDays,1);
+  assert.equal(moved.from,1410);
+  assert.equal(moved.to,90);
+  win.commitCalendarDrop({block:gym},win.eventRangeAt("2028-03-01",540,635));
+  assert.equal(a("#block-scope").value,"one");
+  assert.equal(a("#to-minute").value,"35");
+  a("#block-form").requestSubmit();
+  await until(()=>server.data.board.blocks.length===3);
+  assert.equal(server.data.board.blocks[1].to,600);
+  assert.equal(server.data.board.blocks[2].to,635);
+});
+
+test("Google drops patch only event dates with version checks and exclusive all-day ends",async t=>{
+  const server=shared(), writes=[];
+  server.google=args=>{if(args.action==="update") writes.push(args);return {events:[]};};
+  const a=await client(t,"a",server),win=a("#calendar").ownerDocument.defaultView;
+  const edit={id:"e",key:"home",etag:"v1"};
+  await win.dropGoogleEvent({edit,allDay:true},win.eventRangeAt("2028-02-29",0,2880));
+  assert.deepEqual(writes[0].event,{id:"e",etag:"v1",start:"2028-02-29",end:"2028-03-02"});
+  assert.equal(writes[0].family,"shared");
+  await win.dropGoogleEvent({edit,start:"2028-03-01T10:00:00",end:"2028-03-01T11:00:00"},win.eventRangeAt("2028-03-02",600,720));
+  assert.equal(writes[1].event.end,new Date("2028-03-02T12:00:00").toISOString());
+  await win.dropGoogleEvent({edit:{...edit,recurring:true},start:"2028-03-01T10:00:00",end:"2028-03-01T11:00:00"},win.eventRangeAt("2028-03-02",600,720));
+  assert.equal(a("#google-event-start").value,"2028-03-02");
+  assert.equal(a("#google-event-scope").value,"one");
+  assert.equal(writes.length,2);
+});

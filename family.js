@@ -59,9 +59,11 @@ async function rpc(scope, body = {}) {
 
 function clearList() {
   cancelTaskHold();
+  cancelCalendarHold();
   pendingChecks.clear();
   completionError = "";
   byId("overlap-dialog").close();
+  reschedule.close();
   resetView();
   board = undefined;
   familyId = undefined;
@@ -97,7 +99,7 @@ function clearList() {
 }
 
 function hasDraft() {
-  return taskHold || document.querySelector("dialog[open]") || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
+  return taskHold || calendarHold || document.querySelector("dialog[open]") || categoryCreate.querySelector("input").value || list.querySelector(".category-rename");
 }
 
 function actionButton(label, callback) {
