@@ -1402,15 +1402,12 @@ test("chores rotate to a person without a login on completion and undo restores 
   assert.equal(a("#task-dialog-title").textContent,"New chore");
   assert.equal(a(".title-editor .member-choices").textContent,"AB");
   assert.equal(a("#entry-fields").hidden,false);
-  assert.equal(a(".fixed-choice").getAttribute("aria-pressed"),"true");
-  a(".rotate-choice").click();
-  assert.equal(a('.title-editor select[aria-label="Repeat"]').value,"week");
-  a(".fixed-choice").click();
-  assert.equal(a('.title-editor select[aria-label="Repeat"]').value,"");
-  a(".title-editor input[type=date]").value="2099-01-01";
-  select(a,'.title-editor select[aria-label="Repeat"]',"week");
-  a(".rotate-choice").click();
+  const win=a("#calendar").ownerDocument.defaultView;
+  const today=win.dayKey(new Date());
+  assert.equal(a(".title-editor .assignment-modes, .title-editor .task-category, .title-editor input[type=date]"),null);
+  select(a,'.title-editor select[aria-label="Schedule"]',"week");
   a(".title-editor .member-choices button").click();
+  assert.equal(a(".title-editor .member-choices button").dataset.turn,undefined);
   a(".title-editor .member-choices button:last-child").click();
   assert.equal(a(".title-editor .member-choices button").dataset.turn,"1");
   assert.equal(a(".title-editor .member-choices button:last-child").dataset.turn,"2");
@@ -1421,11 +1418,11 @@ test("chores rotate to a person without a login on completion and undo restores 
   a("#chores .task-check").click();
   await until(()=>!a("#undo-bar").hidden);
   assert.equal(server.data.board.tasks[0].assignee,ids[1]);
-  assert.equal(server.data.board.tasks[0].dueBy,"2099-01-08");
+  assert.equal(server.data.board.tasks[0].dueBy,win.shiftDate(today,7));
   a("#undo").click();
   await until(()=>a("#undo-bar").hidden);
   assert.equal(server.data.board.tasks[0].assignee,ids[0]);
-  assert.equal(server.data.board.tasks[0].dueBy,"2099-01-01");
+  assert.equal(server.data.board.tasks[0].dueBy,today);
 });
 
 test("For Me switches to a child's shared assignments and can add a family task on their behalf",async t=>{
@@ -1705,4 +1702,84 @@ test("selected chores stay out of For Me and day-before reminders while personal
   a("#settings-toggle").click();
   await until(()=>a("#holiday fieldset").disabled);
   assert.equal(a("#holiday footer").hidden,true);
+});
+
+test("chore dates stay on selected days while late intervals shift with completion",async t=>{
+  const server=shared();
+  server.data.board.categories=[{id:4,name:"Chores"}];
+  const a=await client(t,"a",server),win=a("#calendar").ownerDocument.defaultView;
+  function finish(fields,today,scope="family") {
+    const chore={id:1,categoryId:4,repeat:"week",anchor:4,every:1,dueBy:"2027-01-04",...fields};
+    win.advanceTask([chore],chore,scope,today);
+    return chore;
+  }
+  assert.equal(finish({},"2027-01-05").dueBy,"2027-01-12");
+  assert.equal(finish({},"2027-01-05","personal").dueBy,"2027-01-11");
+  assert.equal(finish({repeat:"day",every:3},"2027-01-09").dueBy,"2027-01-12");
+  const days=[1,3,5];
+  assert.equal(finish({scheduleDays:days},"2027-01-05").dueBy,"2027-01-06");
+  assert.equal(finish({scheduleDays:days},"2027-01-15").dueBy,"2027-01-18");
+  const late=finish({repeat:"month"},"2027-01-31");
+  assert.equal(late.dueBy,"2027-02-28");
+  assert.equal(finish(late,late.dueBy).dueBy,"2027-03-31");
+  assert.equal(finish({repeat:"month",scheduleDays:[1,15]},"2027-01-16").dueBy,"2027-02-01");
+  assert.equal(finish({repeat:"month",scheduleDays:[31],dueBy:"2028-01-31"},"2028-02-01").dueBy,"2028-03-31");
+});
+
+test("chore weekday and month date picks round-trip and rotation reverts to one person",async t=>{
+  const server=shared();
+  const ids=["a","b"].map(c=>c.repeat(8)+"-1111-4111-8111-111111111111");
+  server.data.members=ids.map((id,i)=>({id,letter:i?"B":"A",colour:"#7986cb"}));
+  const a=await client(t,"a",server),win=a("#calendar").ownerDocument.defaultView;
+  const choose=day=>a('.schedule-days button[value="'+day+'"]').click();
+  a("#chores .category-icon").click();
+  select(a,".repeat-line select","weekdays");
+  add(a,"Dishes");
+  assert.match(a(".title-editor [role=alert]").textContent,/Choose at least one day/);
+  [5,1,3].forEach(choose);
+  a(".title-editor .member-choices button").click();
+  a(".title-editor .member-choices button:last-child").click();
+  add(a,"Dishes");
+  await until(()=>a("#chores .task-title"));
+  const item=()=>server.data.board.tasks[0];
+  assert.deepEqual(item().scheduleDays,[1,3,5]);
+  assert.equal(item().dueBy,win.matchingDay("week",[1,3,5],win.dayKey(new Date())));
+  assert.match(a("#chores .task-title").textContent,/Mon, Wed, Fri/);
+  a("#chores .task-title").click();
+  assert.equal(a(".repeat-line select").value,"weekdays");
+  a(".title-editor .member-choices button").click();
+  assert.equal(a(".title-editor .member-choices button:last-child").dataset.turn,undefined);
+  select(a,".repeat-line select","monthdays");
+  [1,15,31].forEach(choose);
+  a(".title-editor").requestSubmit();
+  await until(()=>!a(".title-editor"));
+  assert.deepEqual(item().scheduleDays,[1,15,31]);
+  assert.equal(item().assignee,ids[1]);
+  assert.equal(item().rotation,undefined);
+  a("#chores .task-title").click();
+  select(a,".repeat-line select","day");
+  a(".interval input").value=3;
+  a(".title-editor").requestSubmit();
+  await until(()=>!a(".title-editor"));
+  assert.equal(item().scheduleDays,undefined);
+  assert.equal(item().every,3);
+});
+
+test("chore quick entry uses fixed weekdays and preserves manual choices while typing",async t=>{
+  const server=shared(),a=await client(t,"a",server);
+  a("#chores .category-icon").click();
+  typeTitle(a,"Tidy every Monday");
+  assert.equal(a(".repeat-line select").value,"weekdays");
+  assert.equal(a('.schedule-days button[value="1"]').getAttribute("aria-pressed"),"true");
+  a('.schedule-days button[value="5"]').click();
+  typeTitle(a,"Tidy kitchen");
+  a(".title-editor").requestSubmit();
+  await until(()=>a("#chores .task-title"));
+  assert.deepEqual(server.data.board.tasks[0].scheduleDays,[1,5]);
+  a("#chores .category-icon").click();
+  typeTitle(a,"Water every 3 days");
+  a(".title-editor").requestSubmit();
+  await until(()=>server.data.board.tasks.length===2);
+  assert.equal(server.data.board.tasks[1].every,3);
+  assert.equal(server.data.board.tasks[1].repeat,"day");
 });

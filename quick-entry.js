@@ -1,5 +1,5 @@
 // Read scheduling phrases at the end of the name. Never rewrite the text being typed.
-function parseQuickEntry(value, categories, people, now = new Date()) {
+function parseQuickEntry(value, categories, people, now = new Date(), chore = false) {
   const weekdays = [
     ["sunday","sun","zondag","zo"], ["monday","mon","maandag","ma"],
     ["tuesday","tue","tues","dinsdag","di"], ["wednesday","wed","woensdag","wo"],
@@ -64,6 +64,7 @@ function parseQuickEntry(value, categories, people, now = new Date()) {
     const frequency = { daily: "day", dagelijks: "day", weekly: "week", wekelijks: "week",
       monthly: "month", maandelijks: "month", yearly: "year", jaarlijks: "year" };
     if (!result.repeat && (interval || Object.hasOwn(frequency, last))) {
+      if (chore && (frequency[last]==="year" || /^(year|ja)/i.test(interval?.[2]))) break;
       result.every = Number(interval?.[1] || 1);
       if (result.every < 1 || result.every > 365) { delete result.every; break; }
       result.repeat = interval ? ({ d:"day", w:"week", m:"month", y:"year", j:"year" })[interval[2][0].toLowerCase()] : frequency[last];
@@ -76,7 +77,10 @@ function parseQuickEntry(value, categories, people, now = new Date()) {
       const prefix = title.slice(0, word.index).match(/(?:^|\s)(every|elke|iedere|on|op|next|volgende)$/i);
       const repeating = prefix && /^(every|elke|iedere)$/i.test(prefix[1]);
       if (repeating && result.repeat) break;
-      if (repeating) Object.assign(result, { repeat: "week", every: 1 });
+      if (repeating) {
+        Object.assign(result, { repeat: chore ? "weekdays" : "week", every: 1 });
+        if (chore) result.weekday = weekday || 7;
+      }
       const distance = (weekday - now.getDay() + 7) % 7;
       result.dueBy = offset(distance || (/^(next|volgende)$/i.test(prefix?.[1]) ? 7 : 0));
       consumeDeadline(prefix || word);
@@ -141,7 +145,8 @@ function setupQuickEntry({ editor, input, due, priority, category, initial, peop
     toggle.title = open ? "Hide details" : "Show details";
     toggle.setAttribute("aria-label", toggle.title);
   }
-  expand(editor.classList.contains("chore-editor"));
+  const chore = editor.classList.contains("chore-editor");
+  expand(chore);
   toggle.onclick = () => expand(fields.hidden);
   editor.addEventListener("invalid", event => {
     if (fields.contains(event.target)) expand(true);
@@ -158,7 +163,7 @@ function setupQuickEntry({ editor, input, due, priority, category, initial, peop
     const labels = [
       due.value && shortDay.format(asDay(due.value)) + (due.value.slice(0,4) === String(new Date().getFullYear()) ? "" : " " + due.value.slice(0,4)),
       details.remind,
-      details.repeat && "Every " + (details.every === 1 ? details.repeat : details.every + " " + details.repeat + "s"),
+      details.scheduleDays ? scheduleLabel(details) : details.repeat && "Every " + (details.every === 1 ? details.repeat : details.every + " " + details.repeat + "s"),
       person && "@" + person.letter,
       Number(category.value) ? "#" + category.selectedOptions[0].text : "",
       priority.value
@@ -174,8 +179,8 @@ function setupQuickEntry({ editor, input, due, priority, category, initial, peop
   }
   function parse() {
     parsedInput = input.value;
-    parsed = smartEntry.checked && !literalMode ? parseQuickEntry(input.value, categories, people) : { title: input.value.trim() };
-    const defaults = { ...initial, every: 1 };
+    parsed = smartEntry.checked && !literalMode ? parseQuickEntry(input.value, categories, people, new Date(), chore) : { title: input.value.trim() };
+    const defaults = { ...initial, every: 1, repeat: chore ? "day" : "" };
     const repeat = manual.has("repeat") ? controls.repeat.value : parsed.repeat;
     const time = manual.has("remind") ? controls.remind.value : parsed.remind;
     if (!initial.dueBy && (repeat || time)) defaults.dueBy = dayKey(new Date());
@@ -183,13 +188,14 @@ function setupQuickEntry({ editor, input, due, priority, category, initial, peop
       if (!manual.has(key)) control.value = parsed[key] ?? defaults[key] ?? "";
     }
     if (!manual.has("assignee")) due.setAssignee(parsed.assignee || initial.assignee || "");
-    due.refresh();
+    due.refresh(manual.has("repeat") ? undefined : parsed.weekday);
     showPreview();
   }
   function override(event) {
     for (const [key, control] of Object.entries(controls)) {
       if (event.target === control) manual.add(key);
     }
+    if (event.target.closest(".schedule-days")) manual.add("repeat");
     if (event.target === controls.repeat) manual.add("every");
     if (event.target === controls.every) manual.add("repeat");
     if (event.target.closest(".member-choices, .assignment-modes")) manual.add("assignee");

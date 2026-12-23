@@ -292,16 +292,14 @@ function requireUnchanged(condition) {
   if (!condition) throw Error("Someone changed this item. Your change wasn’t saved. Review the latest list before retrying.");
 }
 
+function sameField(a,b) {
+  return a===b || (Array.isArray(a) && Array.isArray(b) &&
+    a.length===b.length && a.every((value,i)=>value===b[i]));
+}
+
 function editField(item, original, key, value) {
-  if (key==="rotation") {
-    if (JSON.stringify(value)===JSON.stringify(original.rotation)) return;
-    requireUnchanged(JSON.stringify(item.rotation)===JSON.stringify(original.rotation));
-    if (value) item.rotation = value;
-    else delete item.rotation;
-    return;
-  }
-  if (value === original[key]) return;
-  requireUnchanged(item[key] === original[key] || item[key] === value);
+  if (sameField(value,original[key])) return;
+  requireUnchanged(sameField(item[key],original[key]) || sameField(item[key],value));
   if (value === undefined) delete item[key];
   else item[key] = value;
 }
@@ -319,6 +317,7 @@ function updateTree(tasks, original, action, title, dueBy, details = {}, scope =
     if (action === "delete") requireUnchanged(JSON.stringify(before) === JSON.stringify(item));
     else requireUnchanged(before.done === item.done && before.dueBy === item.dueBy &&
       before.repeat === item.repeat && before.every === item.every &&
+      before.categoryId===item.categoryId && sameField(before.scheduleDays,item.scheduleDays) &&
       before.assignee===item.assignee && JSON.stringify(before.rotation)===JSON.stringify(item.rotation));
     const children = childrenOf(item);
     requireUnchanged(children.length === snapshot.tasks.filter(entry => entry.parentId === item.id).length);
@@ -328,7 +327,7 @@ function updateTree(tasks, original, action, title, dueBy, details = {}, scope =
       item.done = done;
       if (done && !before.done && scope === "family") item.completedBy = userId;
       if (!done) delete item.completedBy;
-      if (done && !before.done && item.repeat) advanceTask(tasks, item);
+      if (done && !before.done && item.repeat) advanceTask(tasks, item, scope);
       else if (done && children.some(child => !child.done)) {
         item.done = false;
         delete item.completedBy;
@@ -356,7 +355,7 @@ function updateParents(tasks, parentId, scope) {
       if (!parent.done) delete parent.completedBy;
       if (!wasDone && parent.done) {
         if (scope === "family") parent.completedBy = userId;
-        if (parent.repeat) advanceTask(tasks, parent);
+        if (parent.repeat) advanceTask(tasks, parent, scope);
       }
     }
   }
@@ -414,6 +413,14 @@ function validateBoard(data) {
         !Number.isInteger(task.every) || task.every < 1 || task.every > 365 ||
         !Number.isInteger(task.anchor) || task.anchor < 1 || task.anchor > 31) throw Error("Invalid repeat");
       Object.assign(clean, { repeat: task.repeat, every: task.every, anchor: task.anchor });
+    }
+    if (task.scheduleDays != null) {
+      const days = task.scheduleDays;
+      const max = task.repeat==="week" ? 7 : task.repeat==="month" ? 31 : 0;
+      if (!Array.isArray(days) || !days.length || task.every!==1 || days.length>max ||
+          new Set(days).size!==days.length || days.some(d=>!Number.isInteger(d) || d<1 || d>max))
+        throw Error("Invalid schedule days");
+      clean.scheduleDays = [...days].sort((a,b)=>a-b);
     }
     if (task.remind != null) {
       if (!task.dueBy || typeof task.remind !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(task.remind)) throw Error("Invalid reminder");
@@ -528,7 +535,7 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
   priorityLabel.append("Priority", priority);
   due.closest(".due-panel").append(priorityLabel);
   const category = document.createElement("select");
-  if (!parent && (source.categories.length || task?.parentId != null)) {
+  if (!chore && !parent && (source.categories.length || task?.parentId != null)) {
     const label = document.createElement("label");
     label.className = "task-category";
     label.append("Category", category);
@@ -548,7 +555,7 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
   document.querySelector("#task-expand").hidden = Boolean(task);
   const getTitle = task ? () => input.value.trim() : setupQuickEntry({
     editor, input, due, priority, category, initial,
-    people: scope === "family" ? members : [], categories: parent ? [] : source.categories
+    people: scope === "family" ? members : [], categories: parent || chore ? [] : source.categories
   });
   const notes = document.createElement("textarea");
   notes.id = "task-notes";
@@ -582,15 +589,20 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
       error.textContent = "Enter a task name.";
       return;
     }
-    const destination = Number(category.value);
+    const destination = chore ? initial.categoryId : Number(category.value);
     const moving = task && category.value !== "" && !inCategory(task, destination);
     const details = { ...due.details(), priority: priority.value || undefined, notes: notes.value.trim() || undefined };
+    if (details.scheduleDays?.length===0) {
+      error.textContent = "Choose at least one day.";
+      if (editor.querySelector(".entry-fields")?.hidden) document.getElementById("task-expand").click();
+      return;
+    }
     if (details.rotation && details.rotation.length<2) {
       error.textContent = "Choose at least two people or turn off Rotate.";
       return;
     }
     if (task && !moving && title === task.title && due.value === (task.dueBy || "") &&
-        Object.keys(details).every(key => JSON.stringify(details[key]) === JSON.stringify(task[key]))) return closeTaskDialog();
+        Object.keys(details).every(key => sameField(details[key],task[key]))) return closeTaskDialog();
     const undo = moving ? { message: "Moved to " + category.selectedOptions[0].text + "." } : undefined;
     const dueBy = due.value || undefined;
     error.textContent = "";
@@ -614,8 +626,9 @@ function openTaskDialog({ task, parent, categoryId = 0, scope = currentList === 
       if (JSON.stringify(details.rotation)!==JSON.stringify(task.rotation) || details.assignee!==task.assignee) {
         requireUnchanged(JSON.stringify(item.rotation)===JSON.stringify(task.rotation) && item.assignee===task.assignee);
       }
-      if (Object.keys(details).some(key => !["rotation","assignee","priority","notes"].includes(key) && details[key] !== task[key]) || dueBy !== task.dueBy) {
-        for (const key of ["dueBy","repeat","every","anchor","remind","early"]) requireUnchanged(item[key] === task[key]);
+      const timing = ["repeat","every","anchor","scheduleDays","remind","early"];
+      if (timing.some(key=>!sameField(details[key],task[key])) || dueBy!==task.dueBy) {
+        requireUnchanged(item.dueBy===task.dueBy && timing.every(key=>sameField(item[key],task[key])));
       }
       editField(item, task, "dueBy", dueBy);
       for (const [key, value] of Object.entries(details)) editField(item, task, key, value);
@@ -1141,16 +1154,21 @@ function dueControl(host, task, members, chore) {
   input.min = "0001-01-01";
   input.max = "9999-12-31";
   input.value = task.dueBy || "";
-  label.append("Due by", input);
-  clear.type = "button";
-  clear.title = "Clear due date";
-  clear.setAttribute("aria-label", clear.title);
-  clear.textContent = "×";
-  clear.className = "clear-field";
-  const dateRow = document.createElement("div");
-  dateRow.className = "clearable";
-  dateRow.append(label, clear);
-  panel.append(dateRow);
+  if (chore) {
+    input.type = "hidden";
+    panel.append(input);
+  } else {
+    label.append("Due by", input);
+    clear.type = "button";
+    clear.title = "Clear due date";
+    clear.setAttribute("aria-label", clear.title);
+    clear.textContent = "×";
+    clear.className = "clear-field";
+    const dateRow = document.createElement("div");
+    dateRow.className = "clearable";
+    dateRow.append(label, clear);
+    panel.append(dateRow);
+  }
   const fields = document.createElement("div");
   fields.className = "schedule-fields";
   panel.append(fields);
@@ -1181,38 +1199,20 @@ function dueControl(host, task, members, chore) {
   modes.className = "assignment-modes";
   modes.setAttribute("role","group");
   modes.setAttribute("aria-label","Assignment");
-  const fixed = document.createElement("button");
-  fixed.type = "button";
-  fixed.textContent = "Fixed";
-  fixed.className = "fixed-choice";
-  fixed.hidden = !chore;
-  modes.append(fixed,rotate);
+  modes.append(rotate);
   let turns = task.rotation ? [...task.rotation] : null;
-  let suggestedWeek = false;
-  fixed.onclick = ()=>{
-    turns = null;
-    if (suggestedWeek) repeat.value = "";
-    suggestedWeek = false;
-    update();
-  };
   rotate.onclick = ()=>{
-    if (turns && !chore) return fixed.onclick();
-    if (!repeat.value) {
-      repeat.value = "week";
-      suggestedWeek = true;
-    }
-    turns ??= assignee ? [assignee] : [];
-    update();
+    turns = turns ? null : assignee ? [assignee] : [];
+    markChoice();
   };
   function markChoice() {
-    modes.hidden = members.length<2 || (!chore && !repeat.value);
-    const rotating = Boolean(turns && !modes.hidden);
-    fixed.setAttribute("aria-pressed",String(!rotating));
+    modes.hidden = members.length<2 || !repeat.value;
+    const rotating = Boolean(turns && (chore || !modes.hidden));
     rotate.setAttribute("aria-pressed",String(rotating));
     for (const choice of choices.children) {
       const index = rotating ? turns.indexOf(choice.value) : -1;
       choice.setAttribute("aria-pressed",String(rotating ? index>=0 : choice.value===assignee));
-      if (index>=0) {
+      if (index>=0 && turns.length>1) {
         const turn = (index-turns.indexOf(assignee)+turns.length)%turns.length+1;
         choice.dataset.turn = turn;
         choice.setAttribute("aria-description","Turn "+turn);
@@ -1232,15 +1232,66 @@ function dueControl(host, task, members, chore) {
     <label hidden>When <select aria-label="Reminder day"><option>On due date</option><option>Day before</option></select></label>`;
   const [repeat, every, remind, early] = fields.querySelectorAll("input,select");
   remind.closest(".clearable").append(removeTime);
-  if (chore) assignment.insertBefore(modes,choices);
-  else fields.append(modes);
+  if (!chore) fields.append(modes);
   fields.append(assignment);
-  repeat.value = task.repeat || "";
+  const picker = document.createElement("div");
+  picker.className = "schedule-days";
+  picker.setAttribute("role","group");
+  every.parentElement.after(picker);
+  const days = {weekdays:[], monthdays:[]};
+  const originalMode = task.scheduleDays ? task.repeat+"days" : task.repeat;
+  if (task.scheduleDays) days[originalMode] = [...task.scheduleDays];
+  if (chore || task.scheduleDays) {
+    repeat.add(new Option("Days of week","weekdays"));
+    repeat.add(new Option("Days of month","monthdays"));
+  }
+  if (chore) {
+    repeat.parentElement.firstChild.textContent = "Schedule ";
+    repeat.setAttribute("aria-label","Schedule");
+    if (task.id && !task.repeat) repeat.options[0].textContent = "Once";
+    else repeat.options[0].remove();
+    if (task.repeat!=="year") repeat.querySelector('[value="year"]').remove();
+  }
+  repeat.value = originalMode || (chore && !task.id ? "day" : "");
+  function showDays() {
+    const mode = repeat.value;
+    const weekly = mode==="weekdays";
+    picker.hidden = !days[mode];
+    if (picker.hidden) return;
+    if (picker.dataset.mode===mode) {
+      for (const button of picker.children)
+        button.setAttribute("aria-pressed",String(days[mode].includes(Number(button.value))));
+      return;
+    }
+    picker.dataset.mode = mode;
+    picker.setAttribute("aria-label",weekly ? "Days of week" : "Days of month");
+    picker.replaceChildren();
+    for (let day=1; day<=(weekly ? 7 : 31); day++) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.value = day;
+      button.textContent = weekly ? weekdayLabels[day-1] : day;
+      if (weekly) button.setAttribute("aria-label",weekNames[day-1]);
+      button.setAttribute("aria-pressed",String(days[mode].includes(day)));
+      button.onclick = ()=>{
+        const values = days[mode];
+        if (values.includes(day)) values.splice(values.indexOf(day),1);
+        else values.push(day);
+        values.sort((a,b)=>a-b);
+        button.setAttribute("aria-pressed",String(values.includes(day)));
+      };
+      picker.append(button);
+    }
+  }
   every.value = task.every || 1;
   remind.value = task.remind || "";
   early.selectedIndex = task.early ? 1 : 0;
   input.onchange = remind.oninput = update;
-  every.oninput = repeat.onchange = ()=>{ suggestedWeek = false; update(); };
+  every.oninput = update;
+  repeat.onchange = ()=>{
+    if (chore) input.value = task.dueBy || "";
+    update();
+  };
   update();
 
   if (!members.some(person => person.id === assignee)) assignee = "";
@@ -1252,10 +1303,19 @@ function dueControl(host, task, members, chore) {
     choice.value = person.id;
     choice.append(memberIcon(person));
     choice.onclick = () => {
-      if (turns && !modes.hidden) {
+      if (chore && assignee && assignee!==person.id && !turns) turns = [assignee];
+      if (turns && (chore || !modes.hidden)) {
+        // Keep the visible first turn at the front when editing a rotation.
+        const first = turns.indexOf(assignee);
+        if (first>0) turns = turns.slice(first).concat(turns.slice(0,first));
         if (turns.includes(person.id)) turns = turns.filter(id=>id!==person.id);
         else turns.push(person.id);
         if (!turns.includes(assignee)) assignee = turns[0] || "";
+        if (chore && turns.length<2) turns = null;
+        if (chore && turns && !repeat.value) {
+          repeat.value = "day";
+          update();
+        }
       } else assignee = assignee === person.id ? "" : person.id;
       markChoice();
     };
@@ -1264,10 +1324,13 @@ function dueControl(host, task, members, chore) {
   assignment.hidden = !members.length;
   markChoice();
   function update() {
+    if (chore && !repeat.value && turns) repeat.value = "day";
     if (!repeat.value) turns = null;
-    every.parentElement.hidden = !repeat.value;
-    every.required = Boolean(repeat.value);
-    every.disabled = !repeat.value;
+    showDays();
+    const interval = Boolean(repeat.value && picker.hidden);
+    every.parentElement.hidden = !interval;
+    every.required = interval;
+    every.disabled = !interval;
     every.nextElementSibling.textContent = repeat.value + (Number(every.value) === 1 ? "" : "s");
     removeTime.hidden = early.parentElement.hidden = !remind.value;
     input.required = Boolean(repeat.value || remind.value);
@@ -1275,18 +1338,25 @@ function dueControl(host, task, members, chore) {
   }
   input.quickControls = { repeat, every, remind };
   input.setAssignee = value => { assignee = value; markChoice(); };
-  input.refresh = () => {
+  input.refresh = weekday => {
+    if (weekday) days.weekdays = [weekday];
     clear.hidden = !input.value;
     if (!remind.value) early.selectedIndex = 0;
     update();
   };
   input.details = () => {
+    const scheduleDays = days[repeat.value];
+    const unit = scheduleDays ? (repeat.value==="weekdays" ? "week" : "month") : repeat.value;
+    if (scheduleDays?.length) {
+      const unchanged = originalMode===repeat.value && sameField(scheduleDays,task.scheduleDays);
+      input.value = unchanged ? task.dueBy : matchingDay(unit,scheduleDays,dayKey(new Date()));
+    } else if (chore && !input.value && (unit || remind.value)) input.value = dayKey(new Date());
     return {
-      repeat: repeat.value || undefined, every: repeat.value ? Number(every.value) : undefined,
+      scheduleDays, repeat: unit || undefined, every: scheduleDays ? 1 : unit ? Number(every.value) : undefined,
       anchor: repeat.value ? (task.dueBy === input.value && task.anchor || Number(input.value.slice(-2))) : undefined,
       remind: remind.value || undefined, early: remind.value && early.selectedIndex === 1 || undefined,
       assignee: assignee || undefined,
-      rotation: !modes.hidden && turns || undefined
+      rotation: (chore || !modes.hidden) && turns || undefined
     };
   };
   host.append(panel);
@@ -1311,7 +1381,9 @@ function describeDue(badge, task, omitDate = false) {
     shortDay.format(date) + (year === today.slice(0, 4) ? "" : " " + year);
   const progress = badge.querySelector(".task-progress");
   const details = omitDate ? [] : [(overdue ? "Overdue · " : "Due ") + text];
-  if (task.repeat) {
+  if (task.scheduleDays) {
+    details.push("↻ "+scheduleLabel(task));
+  } else if (task.repeat) {
     const frequency = { day: "Daily", week: "Weekly", month: "Monthly", year: "Yearly" };
     details.push("↻ " + (task.every === 1 ? frequency[task.repeat] : "Every " + task.every + " " + task.repeat + "s"));
   }
@@ -1381,7 +1453,7 @@ function openReschedule(task,scope) {
     reschedule.inert = true;
     const ok = await save(tasks=>{
       const item = tasks.find(t=>t.id===task.id);
-      requireUnchanged(item && !item.done && item.dueBy===task.dueBy && item.repeat===task.repeat);
+      requireUnchanged(item && !item.done && item.dueBy===task.dueBy && item.repeat===task.repeat && sameField(item.scheduleDays,task.scheduleDays));
       item.dueBy = target;
       if (item.repeat) item.anchor = Number(target.slice(-2));
     },null,undefined,{message:"Rescheduled to "+shortDay.format(asDay(target))+"."},scope);
@@ -1590,8 +1662,30 @@ function refreshDates() {
 document.addEventListener("visibilitychange", refreshDates);
 setInterval(refreshDates, 60000);
 
+const weekNames = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+
+function scheduleLabel(task) {
+  const days = task.scheduleDays;
+  return task.repeat==="week" ? days.map(day=>weekNames[day-1].slice(0,3)).join(", ") :
+    "Monthly · "+days.join(", ");
+}
+
+// ISO weekdays start on Monday. A missing month date skips that month.
+function matchingDay(unit,days,first) {
+  const date = asDay(first);
+  for (let i=0;i<62;i++) {
+    const day = unit==="week" ? (date.getDay() || 7) : date.getDate();
+    if (days.includes(day) && validDate(dayKey(date))) return dayKey(date);
+    date.setDate(date.getDate()+1);
+  }
+  throw Error("The next occurrence is outside the supported date range.");
+}
+
 // Advance on a calendar boundary, preserving the original day after short months.
 function nextOccurrence(task, today = dayKey(new Date())) {
+  if (task.scheduleDays) {
+    return matchingDay(task.repeat,task.scheduleDays,shiftDate(today>task.dueBy ? today : task.dueBy,1));
+  }
   const start = asDay(task.dueBy);
   const limit = asDay(today);
   const next = asDay(task.dueBy);
@@ -1613,8 +1707,16 @@ function nextOccurrence(task, today = dayKey(new Date())) {
   return dayKey(next);
 }
 
-function advanceTask(tasks, item) {
-  const next = nextOccurrence(item);
+function advanceTask(tasks, item, scope, today = dayKey(new Date())) {
+  const chore = scope==="family" && sourceBoard(scope).categories.some(c=>c.id===item.categoryId && isChores(c));
+  // Late interval chores start a fresh interval. Fixed dates and ordinary
+  // task repeats keep their calendar alignment.
+  let base = item;
+  if (chore && !item.scheduleDays && item.repeat!=="year" && today>item.dueBy) {
+    item.anchor = Number(today.slice(-2));
+    base = {...item,dueBy:today};
+  }
+  const next = nextOccurrence(base,today);
   const shift = Math.round((asDay(next) - asDay(item.dueBy)) / 86400000);
   item.dueBy = next;
   if (item.rotation) {

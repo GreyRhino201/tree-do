@@ -57,7 +57,7 @@ test("family holiday skips turns, preserves concurrent tasks and filters per-dev
   const root=__dirname+"/../supabase/migrations/";
   for (const file of readdirSync(root).sort()) {
     const sql=readFileSync(root+file,"utf8");
-    if (/families|personal|icons|calendar_categories|family_people|calendar_alerts|family_holiday/.test(file))
+    if (/families|personal|icons|calendar_categories|family_people|calendar_alerts|family_holiday|chore_schedule/.test(file))
       await db.exec(sql);
     if (/tree_do_push/.test(file)) {
       // Only install the push tables. No scheduled jobs or external requests.
@@ -108,6 +108,10 @@ test("family holiday skips turns, preserves concurrent tasks and filters per-dev
   result=await rpc("save",result.revision,{...result.board,holiday:null});
   assert.equal(result.board.tasks[4].dueBy,"2096-04-04");
   await db.exec("reset role");
+  const fixed=(await db.query(`select
+    tree_do.after_holiday('{"repeat":"week","every":1,"scheduleDays":[1,3,5]}','2027-01-04','2027-01-07')::text as fri,
+    tree_do.after_holiday('{"repeat":"month","every":1,"scheduleDays":[31]}','2028-01-31','2028-02-01')::text as march`)).rows[0];
+  assert.deepEqual(fixed,{fri:"2027-01-08",march:"2028-03-31"});
   const {today,clock}=(await db.query("select (now() at time zone 'UTC')::date::text today,to_char(now() at time zone 'UTC','HH24:MI') clock")).rows[0];
   const tasks=[{id:5,title:"Shared",done:false,dueBy:today,remind:clock}];
   result=await rpc("save",result.revision,{...result.board,tasks,holiday:{...holiday,people:[id(1)],chores:false,reminders:true,start:today,end:today}});

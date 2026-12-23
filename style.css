@@ -733,21 +733,18 @@ main { position: relative; }
 .chore-editor { --field-height: 2.75rem; }
 .chore-editor #task { min-height: 46px; }
 .chore-editor .assignment-row { order: -1; margin-block: .15rem; }
-.chore-editor .assignment-modes {
-  display: flex; padding: .18rem; gap: .15rem; background: var(--wash); border-radius: .65rem;
-}
-.chore-editor .assignment-modes button {
-  flex: 1; background: transparent; color: var(--secondary); font-size: .9rem;
-  min-height: 40px; padding: .2rem; font-weight: 500;
-}
-.chore-editor .assignment-modes button[aria-pressed=true] {
-  background: var(--surface); color: var(--accent); font-weight: 650;
-}
-.chore-editor .rotate-choice[aria-pressed=true]::before { content: none; }
-:is(.chore-editor .assignment-modes, #calendar-modes, #day-people) button[aria-pressed=true] {
+:is(#calendar-modes, #day-people) button[aria-pressed=true] {
   box-shadow: inset 0 0 0 1px var(--border);
 }
-.chore-editor .member-choices { grid-area: 2 / 1 / auto / -1; gap: .4rem; padding: .15rem 0; }
+.chore-editor .member-choices { gap: .4rem .15rem; padding: .15rem 0; }
+.schedule-days {
+  display: grid; grid-column: 1 / -1; grid-template-columns: repeat(7, minmax(0,1fr));
+  gap: .25rem; margin-block: .15rem;
+}
+.schedule-days button {
+  min-height: 2.4rem; padding: 0; font-size: .86rem; background: var(--wash); color: var(--accent);
+}
+.schedule-days button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); font-weight: 650; }
 .chore-editor .member-choices .member-icon { width: 2.1rem; height: 2.1rem; flex-basis: 2.1rem; font-size: 1rem; }
 .member-choices button[data-turn] { position: relative; }
 .member-choices button[data-turn]::after {
